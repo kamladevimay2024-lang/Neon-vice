@@ -81,6 +81,55 @@
     joy.dy = oy / maxR;
   }
 
+  // Swipe-to-orbit camera on the rest of the screen
+  const camOrbit = {
+    yaw: 0,
+    pitch: 0.48,
+    dist: 13,
+    active: false,
+    id: null,
+    lastX: 0,
+    lastY: 0
+  };
+
+  wrap.addEventListener('touchstart', (e) => {
+    for (const t of e.changedTouches) {
+      if (t.identifier === joy.id) continue;
+      if (t.clientX < window.innerWidth * 0.42 && t.clientY > window.innerHeight * 0.45) continue;
+      camOrbit.active = true;
+      camOrbit.id = t.identifier;
+      camOrbit.lastX = t.clientX;
+      camOrbit.lastY = t.clientY;
+      break;
+    }
+  }, { passive: true });
+
+  wrap.addEventListener('touchmove', (e) => {
+    if (!camOrbit.active) return;
+    for (const t of e.changedTouches) {
+      if (t.identifier === camOrbit.id) {
+        const dx = t.clientX - camOrbit.lastX;
+        const dy = t.clientY - camOrbit.lastY;
+        camOrbit.lastX = t.clientX;
+        camOrbit.lastY = t.clientY;
+        camOrbit.yaw -= dx * 0.007;
+        camOrbit.pitch = Math.max(0.18, Math.min(1.15, camOrbit.pitch + dy * 0.006));
+        break;
+      }
+    }
+  }, { passive: true });
+
+  function endOrbit(e) {
+    for (const t of e.changedTouches) {
+      if (t.identifier === camOrbit.id) {
+        camOrbit.active = false;
+        camOrbit.id = null;
+      }
+    }
+  }
+  wrap.addEventListener('touchend', endOrbit, { passive: true });
+  wrap.addEventListener('touchcancel', endOrbit, { passive: true });
+
   let started = false;
   function startGame() {
     if (started) return;
@@ -123,21 +172,20 @@
     if (keys['KeyW'] || keys['ArrowUp']) iz -= 1;
     if (keys['KeyS'] || keys['ArrowDown']) iz += 1;
 
-    const mag = Math.hypot(ix, iz);
-    if (mag > 0.08) {
-      const nx = ix / Math.max(1, mag);
-      const nz = iz / Math.max(1, mag);
-      player.mesh.position.x += nx * player.speed * dt;
-      player.mesh.position.z += nz * player.speed * dt;
-      player.mesh.rotation.y = Math.atan2(nx, nz);
+    const moved = player.update(dt, ix, iz, camOrbit.yaw);
+    if (moved) {
       statusEl.textContent = `Moving (${player.mesh.position.x.toFixed(1)}, ${player.mesh.position.z.toFixed(1)})`;
     } else {
-      statusEl.textContent = 'Idle - Push joystick to test walk';
+      statusEl.textContent = 'Swipe screen to orbit • Joystick to walk';
     }
 
-    const camOffset = new THREE.Vector3(0, 7.5, 12);
-    const targetPos = player.mesh.position.clone().add(camOffset);
-    camera.position.lerp(targetPos, 0.12);
+    const horizDist = Math.cos(camOrbit.pitch) * camOrbit.dist;
+    const vertDist = Math.sin(camOrbit.pitch) * camOrbit.dist;
+    const targetCamX = player.mesh.position.x + Math.sin(camOrbit.yaw) * horizDist;
+    const targetCamZ = player.mesh.position.z + Math.cos(camOrbit.yaw) * horizDist;
+    const targetCamY = player.mesh.position.y + vertDist;
+
+    camera.position.lerp(new THREE.Vector3(targetCamX, targetCamY, targetCamZ), 0.14);
     camera.lookAt(player.mesh.position.x, 1.5, player.mesh.position.z);
 
     renderer.render(scene, camera);
