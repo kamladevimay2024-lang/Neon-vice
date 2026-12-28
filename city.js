@@ -1,5 +1,6 @@
-// city.js - Full replacement for Neon Vice Round 13
-// Fixes: Off-road parking lot gap, 3D front signs for Gun Shop & NVPD, entrance pads.
+// city.js - Full replacement for Neon Vice Round 14
+// Fixes: Parking lot placed flush beside X=0 road (X=22.5, Z=18, W=18 -> spans X=13.5..31.5).
+// Adds: Walk-in 3D Gun Shop interior with doorway, walls, display racks, counter & clerk NPC.
 
 window.NeonViceCity = (function () {
   const colliders = [];
@@ -7,11 +8,12 @@ window.NeonViceCity = (function () {
   const bounds = { minX: -460, maxX: 460, minZ: -460, maxZ: 460 };
   const water = { x: 340, z: 0, w: 220, d: 880 };
 
-  const npcCurbSpawn = { x: -12.2, z: 12 };
-  const parkingLot = { x: 36, z: 18, w: 26, d: 26 };
-  const gunShop = { x: -36, z: 42, w: 24, h: 10, d: 18, doorX: -22, doorZ: 42 };
+  // X=0 road spans -9..+9, sidewalks -12.4..-9 and +9..+12.4
+  const npcCurbSpawn = { x: -11.2, z: 12 };
+  const parkingLot = { x: 22.5, z: 18, w: 18, d: 26 }; // Spans X=13.5..31.5 (flush right beside east sidewalk!)
+  const gunShop = { x: -34, z: 42, w: 22, h: 9, d: 18, counterX: -39, counterZ: 42 };
   const policeStation = { x: -64, z: -72, w: 32, h: 15, d: 24, doorX: -46, doorZ: -72 };
-  const policeLot = { x: -26, z: -72, w: 26, d: 24 };
+  const policeLot = { x: -26, z: -72, w: 24, d: 24 };
 
   let seed = 4219;
   function rand() {
@@ -30,13 +32,21 @@ window.NeonViceCity = (function () {
     ctx.lineWidth = 8;
     ctx.strokeRect(6, 6, 500, 116);
     ctx.fillStyle = fgColor;
-    ctx.font = 'bold 58px sans-serif';
+    ctx.font = 'bold 56px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, 256, 66);
     const tex = new THREE.CanvasTexture(canvas);
     tex.needsUpdate = true;
     return tex;
+  }
+
+  function addSolidBox(THREE, group, x, y, z, w, h, d, mat) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    mesh.position.set(x, y, z);
+    group.add(mesh);
+    colliders.push({ x, z, halfW: w * 0.5, halfD: d * 0.5, w, d });
+    return mesh;
   }
 
   function init(scene, THREE) {
@@ -66,6 +76,7 @@ window.NeonViceCity = (function () {
     const lineMat = new THREE.MeshBasicMaterial({ color: 0xffbe0b });
     const walkMat = new THREE.MeshStandardMaterial({ color: 0x2c3246, roughness: 0.82 });
 
+    // Non-overlapping NS road segments
     const zBreaks = [-430, ...roadZCoords, 430];
     for (const rx of roadXCoords) {
       roads.push({ x: rx, z: 0, w: roadWidth, d: 860 });
@@ -95,6 +106,7 @@ window.NeonViceCity = (function () {
       }
     }
 
+    // Non-overlapping EW road segments
     const xBreaks = [-430, ...roadXCoords, 230];
     for (const rz of roadZCoords) {
       roads.push({ x: -100, z: rz, w: 660, d: roadWidth });
@@ -128,58 +140,115 @@ window.NeonViceCity = (function () {
       }
     }
 
-    // 1. Off-road Parking Lot (east of X=0 boulevard, with sign)
+    // 1. Roadside Parking Lot directly beside X=0 east sidewalk (X=13.5..31.5, Z=5..31)
     const lotMat = new THREE.MeshStandardMaterial({ color: 0x252b3d, roughness: 0.9 });
     const lotPad = new THREE.Mesh(new THREE.PlaneGeometry(parkingLot.w, parkingLot.d), lotMat);
     lotPad.rotation.x = -Math.PI * 0.5;
     lotPad.position.set(parkingLot.x, 0.02, parkingLot.z);
     cityGroup.add(lotPad);
 
+    const stallMat = new THREE.MeshBasicMaterial({ color: 0xffbe0b });
+    for (const dz of [-6, 0, 6]) {
+      const bayLine = new THREE.Mesh(new THREE.PlaneGeometry(9.5, 0.28), stallMat);
+      bayLine.rotation.x = -Math.PI * 0.5;
+      bayLine.position.set(parkingLot.x + 1.5, 0.035, parkingLot.z + dz);
+      cityGroup.add(bayLine);
+    }
+
     const lotSign = new THREE.Mesh(
-      new THREE.PlaneGeometry(9, 2.2),
+      new THREE.PlaneGeometry(8.5, 2.1),
       new THREE.MeshBasicMaterial({ map: makeSignTexture(THREE, 'PARKING', '#0b1320', '#00f5d4'), side: THREE.DoubleSide })
     );
-    lotSign.position.set(parkingLot.x, 4.2, parkingLot.z - parkingLot.d * 0.5 + 0.4);
+    lotSign.rotation.y = -Math.PI * 0.5;
+    lotSign.position.set(parkingLot.x + parkingLot.w * 0.5, 3.8, parkingLot.z);
     cityGroup.add(lotSign);
 
-    // 2. Gun Shop ("AMMU-NEON") + glowing entrance pad
-    const gunBody = new THREE.Mesh(
-      new THREE.BoxGeometry(gunShop.w, gunShop.h, gunShop.d),
-      new THREE.MeshStandardMaterial({ color: 0x2d161b, roughness: 0.7, metalness: 0.25 })
-    );
-    gunBody.position.set(gunShop.x, gunShop.h * 0.5, gunShop.z);
-    cityGroup.add(gunBody);
-    colliders.push({ x: gunShop.x, z: gunShop.z, halfW: gunShop.w * 0.5, halfD: gunShop.d * 0.5, w: gunShop.w, d: gunShop.d });
+    // 2. Walk-In 3D Gun Shop Interior ("GUN SHOP" at X=-34, Z=42, facing +X road)
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x2b171d, roughness: 0.72, metalness: 0.25 });
+    const innerFloorMat = new THREE.MeshStandardMaterial({ color: 0x1a1d29, roughness: 0.6 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x190d12, roughness: 0.8 });
+    const wallT = 0.9;
+    const gx = gunShop.x, gz = gunShop.z, gw = gunShop.w, gh = gunShop.h, gd = gunShop.d;
 
+    // Interior floor & roof
+    const gunFloor = new THREE.Mesh(new THREE.PlaneGeometry(gw, gd), innerFloorMat);
+    gunFloor.rotation.x = -Math.PI * 0.5;
+    gunFloor.position.set(gx, 0.03, gz);
+    cityGroup.add(gunFloor);
+
+    const gunRoof = new THREE.Mesh(new THREE.BoxGeometry(gw + 0.6, 0.7, gd + 0.6), roofMat);
+    gunRoof.position.set(gx, gh + 0.35, gz);
+    cityGroup.add(gunRoof);
+
+    // Back wall (-X), North wall (-Z), South wall (+Z)
+    addSolidBox(THREE, cityGroup, gx - gw * 0.5 + wallT * 0.5, gh * 0.5, gz, wallT, gh, gd, wallMat);
+    addSolidBox(THREE, cityGroup, gx, gh * 0.5, gz - gd * 0.5 + wallT * 0.5, gw, gh, wallT, wallMat);
+    addSolidBox(THREE, cityGroup, gx, gh * 0.5, gz + gd * 0.5 - wallT * 0.5, gw, gh, wallT, wallMat);
+
+    // Front wall (+X) split into left & right wings leaving a wide 6-unit central doorway!
+    const wingD = (gd - 6) * 0.5;
+    addSolidBox(THREE, cityGroup, gx + gw * 0.5 - wallT * 0.5, gh * 0.5, gz - (3 + wingD * 0.5), wallT, gh, wingD, wallMat);
+    addSolidBox(THREE, cityGroup, gx + gw * 0.5 - wallT * 0.5, gh * 0.5, gz + (3 + wingD * 0.5), wallT, gh, wingD, wallMat);
+    // Header above doorway
+    const doorHeader = new THREE.Mesh(new THREE.BoxGeometry(wallT, gh - 4.4, 6), wallMat);
+    doorHeader.position.set(gx + gw * 0.5 - wallT * 0.5, 4.4 + (gh - 4.4) * 0.5, gz);
+    cityGroup.add(doorHeader);
+
+    // Front GUN SHOP sign above doorway
     const gunSign = new THREE.Mesh(
-      new THREE.PlaneGeometry(14, 3.4),
+      new THREE.PlaneGeometry(13, 3.0),
       new THREE.MeshBasicMaterial({ map: makeSignTexture(THREE, 'GUN SHOP', '#2a0910', '#ff2a4b'), side: THREE.DoubleSide })
     );
     gunSign.rotation.y = Math.PI * 0.5;
-    gunSign.position.set(gunShop.x + gunShop.w * 0.5 + 0.25, gunShop.h - 1.5, gunShop.z);
+    gunSign.position.set(gx + gw * 0.5 + 0.15, gh - 1.4, gz);
     cityGroup.add(gunSign);
 
-    const gunPad = new THREE.Mesh(
-      new THREE.RingGeometry(2.2, 3.4, 24),
-      new THREE.MeshBasicMaterial({ color: 0xff2a4b, side: THREE.DoubleSide })
-    );
-    gunPad.rotation.x = -Math.PI * 0.5;
-    gunPad.position.set(gunShop.doorX, 0.08, gunShop.doorZ);
-    cityGroup.add(gunPad);
+    // Interior Counter + Glowing Weapon Racks + Clerk NPC
+    const counterMat = new THREE.MeshStandardMaterial({ color: 0x3b232a, roughness: 0.5 });
+    addSolidBox(THREE, cityGroup, gunShop.counterX, 0.6, gunShop.counterZ, 1.4, 1.2, 8.5, counterMat);
 
-    // 3. Police Station ("NVPD") + Cop Lot + glowing entrance pad
+    const counterNeon = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 8.4), new THREE.MeshBasicMaterial({ color: 0xff2a4b }));
+    counterNeon.position.set(gunShop.counterX + 0.72, 1.15, gunShop.counterZ);
+    cityGroup.add(counterNeon);
+
+    // Wall weapon display racks (north & south interior walls)
+    const rackMat = new THREE.MeshBasicMaterial({ color: 0x00f5d4 });
+    const gunPropMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.85, roughness: 0.25 });
+    for (const side of [-1, 1]) {
+      const rz = gz + side * (gd * 0.5 - 1.1);
+      const board = new THREE.Mesh(new THREE.BoxGeometry(10, 2.4, 0.18), new THREE.MeshStandardMaterial({ color: 0x111827 }));
+      board.position.set(gx - 1, 2.4, rz);
+      cityGroup.add(board);
+
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(10.2, 0.12, 0.24), rackMat);
+      frame.position.set(gx - 1, 3.65, rz);
+      cityGroup.add(frame);
+
+      for (let g = -3; g <= 3; g += 2) {
+        const rifle = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.22, 0.14), gunPropMat);
+        rifle.position.set(gx - 1 + g, 2.4, rz - side * 0.14);
+        cityGroup.add(rifle);
+      }
+    }
+
+    // Gun Shop Clerk behind counter
+    const clerk = new THREE.Group();
+    const cBody = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.1, 0.34), new THREE.MeshStandardMaterial({ color: 0xef4444 }));
+    cBody.position.y = 1.05; clerk.add(cBody);
+    const cHead = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.36, 0.36), new THREE.MeshStandardMaterial({ color: 0xe0ac69 }));
+    cHead.position.y = 1.82; clerk.add(cHead);
+    clerk.position.set(gunShop.counterX - 1.4, 0, gunShop.counterZ);
+    cityGroup.add(clerk);
+
+    // 3. Police Station ("NVPD STATION") + Cop Lot
     const copLotPad = new THREE.Mesh(new THREE.PlaneGeometry(policeLot.w, policeLot.d), lotMat);
     copLotPad.rotation.x = -Math.PI * 0.5;
     copLotPad.position.set(policeLot.x, 0.02, policeLot.z);
     cityGroup.add(copLotPad);
 
-    const pdBody = new THREE.Mesh(
-      new THREE.BoxGeometry(policeStation.w, policeStation.h, policeStation.d),
+    addSolidBox(THREE, cityGroup, policeStation.x, policeStation.h * 0.5, policeStation.z, policeStation.w, policeStation.h, policeStation.d,
       new THREE.MeshStandardMaterial({ color: 0x16243d, roughness: 0.6, metalness: 0.35 })
     );
-    pdBody.position.set(policeStation.x, policeStation.h * 0.5, policeStation.z);
-    cityGroup.add(pdBody);
-    colliders.push({ x: policeStation.x, z: policeStation.z, halfW: policeStation.w * 0.5, halfD: policeStation.d * 0.5, w: policeStation.w, d: policeStation.d });
 
     const pdSign = new THREE.Mesh(
       new THREE.PlaneGeometry(15, 3.6),
@@ -227,15 +296,10 @@ window.NeonViceCity = (function () {
     const winMat = new THREE.MeshBasicMaterial({ color: 0xffe699, transparent: true, opacity: 0.42 });
 
     function addBuilding(x, z, w, h, d, idx) {
-      const bMesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bldgMats[idx % bldgMats.length]);
-      bMesh.position.set(x, h * 0.5, z);
-      cityGroup.add(bMesh);
-      colliders.push({ x, z, halfW: w * 0.5, halfD: d * 0.5, w, d });
-
+      addSolidBox(THREE, cityGroup, x, h * 0.5, z, w, h, d, bldgMats[idx % bldgMats.length]);
       const trim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.5, 0.65, d + 0.5), trimMats[idx % trimMats.length]);
       trim.position.set(x, h + 0.3, z);
       cityGroup.add(trim);
-
       const band = new THREE.Mesh(new THREE.BoxGeometry(w + 0.25, h * 0.55, d * 0.76), winMat);
       band.position.set(x, h * 0.52, z);
       cityGroup.add(band);
@@ -257,8 +321,8 @@ window.NeonViceCity = (function () {
           for (const oz of [-30, 30]) {
             const cx = bx + ox, cz = bz + oz;
             if (Math.abs(cx) < 38 && cz > -35 && cz < 55) continue;
-            if (overlapsZone(cx, cz, parkingLot, 30)) continue;
-            if (overlapsZone(cx, cz, gunShop, 30)) continue;
+            if (overlapsZone(cx, cz, parkingLot, 26)) continue;
+            if (overlapsZone(cx, cz, gunShop, 28)) continue;
             if (overlapsZone(cx, cz, policeStation, 32)) continue;
             if (overlapsZone(cx, cz, policeLot, 30)) continue;
             addBuilding(cx, cz, 26 + rand() * 18, 16 + rand() * (maxH - 16), 26 + rand() * 18, bIdx++);
