@@ -27,7 +27,29 @@ window.createPlayer = function (scene) {
 
   return {
     mesh: group,
-    yaw: 0,
-    speed: 9
+    speed: 9,
+    update(dt, inputX, inputZ, cameraYaw) {
+      const mag = Math.hypot(inputX, inputZ);
+      if (mag <= 0.08) return false;
+
+      const nx = inputX / Math.max(1, mag);
+      const nz = inputZ / Math.max(1, mag);
+
+      const sinY = Math.sin(cameraYaw);
+      const cosY = Math.cos(cameraYaw);
+
+      const forwardX = -sinY;
+      const forwardZ = -cosY;
+      const rightX = cosY;
+      const rightZ = -sinY;
+
+      const moveX = rightX * nx - forwardX * nz;
+      const moveZ = rightZ * nx - forwardZ * nz;
+
+      group.position.x += moveX * this.speed * dt;
+      group.position.z += moveZ * this.speed * dt;
+      group.rotation.y = Math.atan2(moveX, moveZ);
+      return true;
+    }
   };
 };
