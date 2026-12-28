@@ -1,11 +1,10 @@
-// main.js - Full replacement for Neon Vice Round 11
-// Includes: Slower day/night clock + lock/pause, sprint & jump on foot,
-//           auto night headlights, 4-5 line NPC dialogue chains, clean HUD.
+// main.js - Full replacement for Neon Vice Round 12
+// Adds: Radar & full-map markers for Gun Shop (red) and NVPD Station (blue),
+//       Rico anchored safely on curb, soft headlight pools, sprint/jump, 4-5 line dialogues.
 
 (function () {
   const statusEl = document.getElementById('status');
   if (statusEl) statusEl.style.display = 'none';
-
   if (typeof THREE === 'undefined') return;
 
   const scene = new THREE.Scene();
@@ -43,7 +42,9 @@
   let cityBounds = { minX: -460, maxX: 460, minZ: -460, maxZ: 460 };
   let cityRoads = [];
   let cityWater = { x: 340, z: 0, w: 220, d: 880 };
-  let npcPos = { x: -11.5, z: 4.5 };
+  let npcPos = { x: -11.5, z: 12 };
+  let gunShopPos = { x: -34, z: 42 };
+  let policeStationPos = { x: -58, z: -72 };
 
   if (window.NeonViceCity && typeof window.NeonViceCity.init === 'function') {
     window.NeonViceCity.init(scene, THREE);
@@ -52,6 +53,8 @@
     cityRoads = window.NeonViceCity.roads || [];
     cityWater = window.NeonViceCity.water || cityWater;
     if (window.NeonViceCity.npcCurbSpawn) npcPos = { ...window.NeonViceCity.npcCurbSpawn };
+    if (window.NeonViceCity.gunShop) gunShopPos = window.NeonViceCity.gunShop;
+    if (window.NeonViceCity.policeStation) policeStationPos = window.NeonViceCity.policeStation;
   }
 
   function resolveCircleCollisions(pos, radius) {
@@ -86,7 +89,7 @@
     scene.add(player);
   }
 
-  // Rico on sidewalk curb
+  // Rico on west sidewalk curb
   const npcGroup = new THREE.Group();
   if (window.NeonViceTraffic && typeof window.NeonViceTraffic.createHumanRig === 'function') {
     const ricoRig = window.NeonViceTraffic.createHumanRig(THREE, 0xffbe0b, 0x1e293b, 0xd99b66, 0x00f5d4);
@@ -112,47 +115,28 @@
     trafficReady = true;
   }
 
-  // 4-5 line dialogue chains per story act
   const STORY_MISSIONS = [
     {
-      id: 1,
-      title: 'Act I: Neon Pickup',
-      brief: 'North drop',
-      reward: 1500,
-      timeLimit: 85,
-      radius: 11,
-      points: [{ x: 0, z: -150 }],
+      id: 1, title: 'Act I: Neon Pickup', brief: 'North drop', reward: 1500, timeLimit: 85, radius: 11, points: [{ x: 0, z: -150 }],
       dialogue: [
         'Rico: Glad you made it out of the lot. Traffic is thick tonight.',
-        'Rico: Both rides are parked right beside you—grab the Vice Coupe.',
+        'Rico: Both rides are parked across the street—grab the Vice Coupe.',
         'Rico: A courier left a crate up north on the main boulevard.',
         'Rico: Hit the gold beacon before the clock burns out. Easy cash.'
       ]
     },
     {
-      id: 2,
-      title: 'Act II: Beachfront Dash',
-      brief: 'Beach strip',
-      reward: 2500,
-      timeLimit: 75,
-      radius: 12,
-      points: [{ x: 150, z: 0 }],
+      id: 2, title: 'Act II: Beachfront Dash', brief: 'Beach strip', reward: 2500, timeLimit: 75, radius: 12, points: [{ x: 150, z: 0 }],
       dialogue: [
-        'Rico: Clean pickup. Bad news—dispatch already flagged your plate.',
-        'Rico: Don’t linger on the avenue; cut east toward the sand.',
+        'Rico: Clean pickup. Bad news—NVPD already flagged your plate.',
+        'Rico: Don’t linger near the police station; cut east toward the sand.',
         'Rico: Watch for cross-traffic at the intersections and brake hard.',
         'Rico: Drop the heat at the beachfront strip and check back in.',
-        'Rico: Move before the sirens catch up.'
+        'Rico: Move before the cruisers roll out.'
       ]
     },
     {
-      id: 3,
-      title: 'Act III: Grid Run',
-      brief: '2 checkpoints',
-      reward: 4000,
-      timeLimit: 105,
-      radius: 12,
-      points: [{ x: -300, z: -150 }, { x: -150, z: 300 }],
+      id: 3, title: 'Act III: Grid Run', brief: '2 checkpoints', reward: 4000, timeLimit: 105, radius: 12, points: [{ x: -300, z: -150 }, { x: -150, z: 300 }],
       dialogue: [
         'Rico: Syndicate wants two dead drops across the west and south grid.',
         'Rico: First stop is out by West 300—use drift turns to keep speed.',
@@ -161,17 +145,11 @@
       ]
     },
     {
-      id: 4,
-      title: 'Act IV: Bay Escape',
-      brief: 'Cruiser bay',
-      reward: 7500,
-      timeLimit: 90,
-      radius: 16,
-      points: [{ x: 245, z: 22 }],
+      id: 4, title: 'Act IV: Bay Escape', brief: 'Cruiser bay', reward: 7500, timeLimit: 90, radius: 16, points: [{ x: 245, z: 22 }],
       dialogue: [
         'Rico: This is it. Everyone in Neon Vice knows your name now.',
         'Rico: Take the Ocean Cruiser or blast straight to the east bay.',
-        'Rico: Keep your headlights sharp and don’t trade paint with traffic.',
+        'Rico: Swing past the gun shop or steal a cop car if you want style.',
         'Rico: Reach the bay beacon and the city is yours.'
       ]
     }
@@ -195,7 +173,6 @@
   beaconGroup.visible = false;
   scene.add(beaconGroup);
 
-  // State
   let activeCar = null;
   let exitCooldown = 0;
   let fullMapOpen = false;
@@ -207,114 +184,55 @@
   const talkRadius = 6.0;
   const walkSpeed = 9.0;
   const sprintSpeed = 15.5;
-
-  // Player jump physics
   let playerVelY = 0;
   let playerGrounded = true;
 
-  let missionIndex = 0;
-  let pointIndex = 0;
-  let missionActive = false;
+  let missionIndex = 0, pointIndex = 0, missionActive = false;
   let missionTimer = STORY_MISSIONS[0].timeLimit;
-  let cash = 0;
-  let heat = 0;
-  let heatDecayTimer = 0;
-  let storyComplete = false;
+  let cash = 0, heat = 0, heatDecayTimer = 0, storyComplete = false;
 
-  // Slower day/night cycle (~4.4 min full 24h)
   let timeOfDay = 15.5;
   let timePaused = false;
   const daySpeedHoursPerSec = 0.09;
 
-  let camYaw = 0;
-  let camPitch = 0.28;
-  let camDist = 7.5;
-
+  let camYaw = 0, camPitch = 0.28, camDist = 7.5;
   const input = { moveX: 0, moveY: 0, brake: false, sprint: false };
 
   const uiStyle = document.createElement('style');
   uiStyle.textContent = `
-    #nv-hud {
-      position: fixed; top: 10px; left: 10px; z-index: 35;
-      min-width: 204px; max-width: 238px; padding: 7px 10px; border-radius: 10px;
-      border: 1px solid rgba(0, 245, 212, 0.55); background: rgba(10, 14, 26, 0.84);
-      color: #f8fafc; font: 11px/1.35 monospace;
-    }
+    #nv-hud { position: fixed; top: 10px; left: 10px; z-index: 35; min-width: 204px; max-width: 238px; padding: 7px 10px; border-radius: 10px; border: 1px solid rgba(0,245,212,0.55); background: rgba(10,14,26,0.84); color: #f8fafc; font: 11px/1.35 monospace; }
     #nv-hud-top { display: flex; justify-content: space-between; gap: 6px; color: #ffe680; font-weight: bold; }
     #nv-hud-mission { color: #00f5d4; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #nv-hud-sub { display: flex; justify-content: space-between; color: #cbd5e1; margin-top: 2px; }
     #nv-clock-btn { all: unset; cursor: pointer; color: #ffe680; touch-action: manipulation; }
-    #nv-replay-inline {
-      margin-top: 5px; padding: 4px 8px; border-radius: 6px; border: 1px solid #00f5d4;
-      background: #10182b; color: #00f5d4; font: bold 10px monospace; display: none;
-    }
+    #nv-replay-inline { margin-top: 5px; padding: 4px 8px; border-radius: 6px; border: 1px solid #00f5d4; background: #10182b; color: #00f5d4; font: bold 10px monospace; display: none; }
     #nv-replay-inline.visible { display: inline-block; }
-    #nv-talk-btn {
-      position: fixed; left: 50%; bottom: 36px; transform: translateX(-50%);
-      padding: 11px 20px; border-radius: 12px; border: 2px solid #ffbe0b;
-      background: rgba(18, 14, 30, 0.92); color: #ffe680; font: bold 13px sans-serif;
-      z-index: 36; display: none; touch-action: manipulation;
-    }
+    #nv-talk-btn { position: fixed; left: 50%; bottom: 36px; transform: translateX(-50%); padding: 11px 20px; border-radius: 12px; border: 2px solid #ffbe0b; background: rgba(18,14,30,0.92); color: #ffe680; font: bold 13px sans-serif; z-index: 36; display: none; touch-action: manipulation; }
     #nv-talk-btn.visible { display: block; }
-    #nv-dialogue {
-      position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
-      width: min(88vw, 360px); z-index: 65; padding: 15px; border-radius: 14px;
-      border: 2px solid #00f5d4; background: rgba(11, 15, 29, 0.96); color: #f8fafc;
-      font: 13px/1.45 sans-serif; display: none;
-    }
+    #nv-dialogue { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); width: min(88vw,360px); z-index: 65; padding: 15px; border-radius: 14px; border: 2px solid #00f5d4; background: rgba(11,15,29,0.96); color: #f8fafc; font: 13px/1.45 sans-serif; display: none; }
     #nv-dialogue.open { display: block; }
     #nv-dialogue-step { color: #94a3b8; font: 11px monospace; margin-bottom: 6px; }
     #nv-dialogue-btns { display: flex; gap: 10px; margin-top: 12px; justify-content: flex-end; }
     #nv-dialogue-next { padding: 9px 16px; border-radius: 9px; border: none; background: #00f5d4; color: #09101d; font: bold 12px sans-serif; }
     #nv-dialogue-close { padding: 9px 12px; border-radius: 9px; border: 1px solid #64748b; background: transparent; color: #e2e8f0; font: bold 12px sans-serif; }
-    #nv-joy-base {
-      position: fixed; left: 22px; bottom: 26px; width: 114px; height: 114px;
-      border-radius: 50%; background: rgba(255, 255, 255, 0.12);
-      border: 2px solid rgba(0, 245, 212, 0.75); touch-action: none; z-index: 20;
-    }
-    #nv-joy-knob {
-      position: absolute; left: 50%; top: 50%; width: 46px; height: 46px;
-      margin-left: -23px; margin-top: -23px; border-radius: 50%;
-      background: rgba(0, 245, 212, 0.85); pointer-events: none;
-    }
-    .nv-foot-btn {
-      position: fixed; right: 18px; padding: 10px 14px; border-radius: 11px;
-      font: bold 12px sans-serif; z-index: 20; touch-action: none; display: none;
-    }
+    #nv-joy-base { position: fixed; left: 22px; bottom: 26px; width: 114px; height: 114px; border-radius: 50%; background: rgba(255,255,255,0.12); border: 2px solid rgba(0,245,212,0.75); touch-action: none; z-index: 20; }
+    #nv-joy-knob { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin-left: -23px; margin-top: -23px; border-radius: 50%; background: rgba(0,245,212,0.85); pointer-events: none; }
+    .nv-foot-btn { position: fixed; right: 18px; padding: 10px 14px; border-radius: 11px; font: bold 12px sans-serif; z-index: 20; touch-action: none; display: none; }
     .nv-foot-btn.visible { display: block; }
-    #nv-jump-btn { bottom: 32px; border: 2px solid #00f5d4; background: rgba(10, 24, 34, 0.88); color: #00f5d4; }
-    #nv-sprint-btn { bottom: 78px; border: 2px solid #ffbe0b; background: rgba(30, 22, 10, 0.88); color: #ffbe0b; }
+    #nv-jump-btn { bottom: 32px; border: 2px solid #00f5d4; background: rgba(10,24,34,0.88); color: #00f5d4; }
+    #nv-sprint-btn { bottom: 78px; border: 2px solid #ffbe0b; background: rgba(30,22,10,0.88); color: #ffbe0b; }
     #nv-sprint-btn.active { background: #ffbe0b; color: #120c20; }
-    #nv-car-btn {
-      position: fixed; right: 18px; bottom: 32px; padding: 13px 18px; border-radius: 12px;
-      border: 2px solid #ff2a85; background: rgba(18, 12, 32, 0.88); color: #fff;
-      font: bold 13px sans-serif; z-index: 20; touch-action: manipulation; display: none;
-    }
+    #nv-car-btn { position: fixed; right: 18px; bottom: 32px; padding: 13px 18px; border-radius: 12px; border: 2px solid #ff2a85; background: rgba(18,12,32,0.88); color: #fff; font: bold 13px sans-serif; z-index: 20; touch-action: manipulation; display: none; }
     #nv-car-btn.visible { display: block; }
-    #nv-brake-btn {
-      position: fixed; right: 18px; bottom: 86px; padding: 11px 16px; border-radius: 12px;
-      border: 2px solid #ffbe0b; background: rgba(30, 18, 10, 0.85); color: #ffbe0b;
-      font: bold 12px sans-serif; z-index: 20; touch-action: none; display: none;
-    }
+    #nv-brake-btn { position: fixed; right: 18px; bottom: 86px; padding: 11px 16px; border-radius: 12px; border: 2px solid #ffbe0b; background: rgba(30,18,10,0.85); color: #ffbe0b; font: bold 12px sans-serif; z-index: 20; touch-action: none; display: none; }
     #nv-brake-btn.visible { display: block; }
     #nv-brake-btn.active { background: #ffbe0b; color: #120c20; }
-    #nv-speedo {
-      position: fixed; right: 20px; bottom: 136px; color: #00f5d4; font: bold 14px monospace;
-      background: rgba(10, 14, 26, 0.8); border: 1px solid rgba(0, 245, 212, 0.5);
-      padding: 4px 9px; border-radius: 8px; z-index: 20; pointer-events: none; display: none;
-    }
+    #nv-speedo { position: fixed; right: 20px; bottom: 136px; color: #00f5d4; font: bold 14px monospace; background: rgba(10,14,26,0.8); border: 1px solid rgba(0,245,212,0.5); padding: 4px 9px; border-radius: 8px; z-index: 20; pointer-events: none; display: none; }
     #nv-speedo.visible { display: block; }
-    #nv-minimap {
-      position: fixed; top: 10px; right: 10px; width: 104px; height: 104px; border-radius: 50%;
-      border: 2px solid rgba(0, 245, 212, 0.85); background: rgba(11, 14, 26, 0.85);
-      z-index: 35; cursor: pointer; touch-action: manipulation;
-    }
-    #nv-fullmap-overlay {
-      position: fixed; inset: 0; background: rgba(6, 9, 18, 0.92); z-index: 60;
-      display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
-    }
+    #nv-minimap { position: fixed; top: 10px; right: 10px; width: 104px; height: 104px; border-radius: 50%; border: 2px solid rgba(0,245,212,0.85); background: rgba(11,14,26,0.85); z-index: 35; cursor: pointer; touch-action: manipulation; }
+    #nv-fullmap-overlay { position: fixed; inset: 0; background: rgba(6,9,18,0.92); z-index: 60; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
     #nv-fullmap-overlay.open { display: flex; }
-    #nv-fullmap-canvas { width: min(88vw, 420px); height: min(72vh, 420px); border-radius: 16px; border: 2px solid #00f5d4; }
+    #nv-fullmap-canvas { width: min(88vw,420px); height: min(72vh,420px); border-radius: 16px; border: 2px solid #00f5d4; }
     #nv-fullmap-close { padding: 11px 24px; border-radius: 12px; border: 2px solid #ff2a85; background: #181028; color: #fff; font: bold 14px sans-serif; }
     #nv-fullmap-legend { color: #cbd5e1; font: 11px monospace; text-align: center; }
   `;
@@ -322,18 +240,7 @@
 
   const hud = document.createElement('div');
   hud.id = 'nv-hud';
-  hud.innerHTML = `
-    <div id="nv-hud-top">
-      <button id="nv-clock-btn" title="Tap: Auto / Day / Dusk / Night">15:30 DAY</button>
-      <span id="nv-hud-heat">○○○</span>
-    </div>
-    <div id="nv-hud-mission">Free Roam</div>
-    <div id="nv-hud-sub">
-      <span id="nv-hud-timer">IDLE</span>
-      <span id="nv-hud-cash">$0</span>
-    </div>
-    <button id="nv-replay-inline">REPLAY</button>
-  `;
+  hud.innerHTML = `<div id="nv-hud-top"><button id="nv-clock-btn" title="Tap: Auto/Day/Dusk/Night">15:30 DAY</button><span id="nv-hud-heat">○○○</span></div><div id="nv-hud-mission">Free Roam</div><div id="nv-hud-sub"><span id="nv-hud-timer">IDLE</span><span id="nv-hud-cash">$0</span></div><button id="nv-replay-inline">REPLAY</button>`;
   document.body.appendChild(hud);
 
   const clockBtn = document.getElementById('nv-clock-btn');
@@ -344,21 +251,12 @@
   const replayInlineBtn = document.getElementById('nv-replay-inline');
 
   const talkBtn = document.createElement('button');
-  talkBtn.id = 'nv-talk-btn';
-  talkBtn.textContent = 'TALK TO RICO';
+  talkBtn.id = 'nv-talk-btn'; talkBtn.textContent = 'TALK TO RICO';
   document.body.appendChild(talkBtn);
 
   const dialogueBox = document.createElement('div');
   dialogueBox.id = 'nv-dialogue';
-  dialogueBox.innerHTML = `
-    <div id="nv-dialogue-step"></div>
-    <div id="nv-dialogue-title" style="font-weight:bold;color:#00f5d4;margin-bottom:6px;"></div>
-    <div id="nv-dialogue-line"></div>
-    <div id="nv-dialogue-btns">
-      <button id="nv-dialogue-close">CLOSE</button>
-      <button id="nv-dialogue-next">NEXT</button>
-    </div>
-  `;
+  dialogueBox.innerHTML = `<div id="nv-dialogue-step"></div><div id="nv-dialogue-title" style="font-weight:bold;color:#00f5d4;margin-bottom:6px;"></div><div id="nv-dialogue-line"></div><div id="nv-dialogue-btns"><button id="nv-dialogue-close">CLOSE</button><button id="nv-dialogue-next">NEXT</button></div>`;
   document.body.appendChild(dialogueBox);
   const dStepEl = document.getElementById('nv-dialogue-step');
   const dTitleEl = document.getElementById('nv-dialogue-title');
@@ -367,94 +265,41 @@
   const dCloseBtn = document.getElementById('nv-dialogue-close');
 
   function getActiveMission() { return STORY_MISSIONS[missionIndex] || null; }
-  function getCurrentTarget() {
-    const m = getActiveMission();
-    if (!m || !missionActive || storyComplete) return null;
-    return m.points[pointIndex] || null;
-  }
+  function getCurrentTarget() { const m = getActiveMission(); return (!m || !missionActive || storyComplete) ? null : (m.points[pointIndex] || null); }
 
   function syncHUD() {
     hudHeatEl.textContent = `${'★'.repeat(heat)}${'○'.repeat(Math.max(0, 3 - heat))}`;
     hudCashEl.textContent = `$${cash.toLocaleString()}`;
-    if (storyComplete) {
-      hudMissionEl.textContent = 'Story Complete';
-      hudTimerEl.textContent = 'DONE';
-      replayInlineBtn.classList.add('visible');
-    } else if (!missionActive) {
-      const m = getActiveMission();
-      hudMissionEl.textContent = `Rico: ${m.title}`;
-      hudTimerEl.textContent = 'IDLE';
-      replayInlineBtn.classList.remove('visible');
-    } else {
-      const m = getActiveMission();
-      const step = m.points.length > 1 ? ` (${pointIndex + 1}/${m.points.length})` : '';
-      hudMissionEl.textContent = `${m.title}${step}`;
-      hudTimerEl.textContent = `${Math.max(0, Math.ceil(missionTimer))}s`;
-      replayInlineBtn.classList.remove('visible');
+    if (storyComplete) { hudMissionEl.textContent = 'Story Complete'; hudTimerEl.textContent = 'DONE'; replayInlineBtn.classList.add('visible'); }
+    else if (!missionActive) { hudMissionEl.textContent = `Rico: ${getActiveMission().title}`; hudTimerEl.textContent = 'IDLE'; replayInlineBtn.classList.remove('visible'); }
+    else {
+      const m = getActiveMission(), step = m.points.length > 1 ? ` (${pointIndex + 1}/${m.points.length})` : '';
+      hudMissionEl.textContent = `${m.title}${step}`; hudTimerEl.textContent = `${Math.max(0, Math.ceil(missionTimer))}s`; replayInlineBtn.classList.remove('visible');
     }
   }
 
   function renderDialoguePage() {
     const m = getActiveMission();
     if (!m) return;
-    if (dialogueOverride) {
-      dStepEl.textContent = 'BRIEFING';
-      dTitleEl.textContent = dialogueOverride.title;
-      dLineEl.textContent = dialogueOverride.line;
-      dNextBtn.textContent = 'OK';
-      return;
-    }
-    const lines = m.dialogue;
-    const idx = Math.min(dialogueIndex, lines.length - 1);
-    dStepEl.textContent = `LINE ${idx + 1} / ${lines.length}`;
+    if (dialogueOverride) { dStepEl.textContent = 'BRIEFING'; dTitleEl.textContent = dialogueOverride.title; dLineEl.textContent = dialogueOverride.line; dNextBtn.textContent = 'OK'; return; }
+    const idx = Math.min(dialogueIndex, m.dialogue.length - 1);
+    dStepEl.textContent = `LINE ${idx + 1} / ${m.dialogue.length}`;
     dTitleEl.textContent = `${m.title} (+$${m.reward.toLocaleString()})`;
-    dLineEl.textContent = lines[idx];
-    dNextBtn.textContent = idx < lines.length - 1 ? 'NEXT' : (missionActive ? 'OK' : 'START');
+    dLineEl.textContent = m.dialogue[idx];
+    dNextBtn.textContent = idx < m.dialogue.length - 1 ? 'NEXT' : (missionActive ? 'OK' : 'START');
   }
 
-  function openDialogue(overrideObj) {
-    if (activeCar || storyComplete) return;
-    dialogueOverride = overrideObj || null;
-    dialogueIndex = 0;
-    dialogueOpen = true;
-    resetJoystick();
-    renderDialoguePage();
-    dialogueBox.classList.add('open');
-  }
-
-  function closeDialogue() {
-    dialogueOpen = false;
-    dialogueOverride = null;
-    dialogueBox.classList.remove('open');
-  }
-
+  function openDialogue(overrideObj) { if (activeCar || storyComplete) return; dialogueOverride = overrideObj || null; dialogueIndex = 0; dialogueOpen = true; resetJoystick(); renderDialoguePage(); dialogueBox.classList.add('open'); }
+  function closeDialogue() { dialogueOpen = false; dialogueOverride = null; dialogueBox.classList.remove('open'); }
   dCloseBtn.addEventListener('click', closeDialogue);
   dNextBtn.addEventListener('click', () => {
     if (dialogueOverride) { closeDialogue(); return; }
     const m = getActiveMission();
-    if (!m) return;
-    if (dialogueIndex + 1 < m.dialogue.length) {
-      dialogueIndex += 1;
-      renderDialoguePage();
-    } else {
-      if (!missionActive) {
-        missionActive = true;
-        pointIndex = 0;
-        missionTimer = m.timeLimit;
-      }
-      closeDialogue();
-      syncHUD();
-    }
+    if (dialogueIndex + 1 < m.dialogue.length) { dialogueIndex += 1; renderDialoguePage(); }
+    else { if (!missionActive) { missionActive = true; pointIndex = 0; missionTimer = m.timeLimit; } closeDialogue(); syncHUD(); }
   });
-
   talkBtn.addEventListener('click', (e) => { e.preventDefault(); openDialogue(); });
-
-  replayInlineBtn.addEventListener('click', () => {
-    missionIndex = 0; pointIndex = 0; missionActive = false;
-    missionTimer = STORY_MISSIONS[0].timeLimit;
-    cash = 0; heat = 0; storyComplete = false;
-    syncHUD();
-  });
+  replayInlineBtn.addEventListener('click', () => { missionIndex = 0; pointIndex = 0; missionActive = false; missionTimer = STORY_MISSIONS[0].timeLimit; cash = 0; heat = 0; storyComplete = false; syncHUD(); });
 
   let cycleMode = 0;
   function cycleClockMode() {
@@ -466,54 +311,24 @@
   }
   clockBtn.addEventListener('click', (e) => { e.stopPropagation(); cycleClockMode(); });
 
-  const joyBase = document.createElement('div');
-  joyBase.id = 'nv-joy-base';
-  const joyKnob = document.createElement('div');
-  joyKnob.id = 'nv-joy-knob';
-  joyBase.appendChild(joyKnob);
-  document.body.appendChild(joyBase);
+  const joyBase = document.createElement('div'); joyBase.id = 'nv-joy-base';
+  const joyKnob = document.createElement('div'); joyKnob.id = 'nv-joy-knob';
+  joyBase.appendChild(joyKnob); document.body.appendChild(joyBase);
 
-  const jumpBtn = document.createElement('button');
-  jumpBtn.id = 'nv-jump-btn';
-  jumpBtn.className = 'nv-foot-btn';
-  jumpBtn.textContent = 'JUMP';
-  document.body.appendChild(jumpBtn);
+  const jumpBtn = document.createElement('button'); jumpBtn.id = 'nv-jump-btn'; jumpBtn.className = 'nv-foot-btn'; jumpBtn.textContent = 'JUMP'; document.body.appendChild(jumpBtn);
+  const sprintBtn = document.createElement('button'); sprintBtn.id = 'nv-sprint-btn'; sprintBtn.className = 'nv-foot-btn'; sprintBtn.textContent = 'SPRINT'; document.body.appendChild(sprintBtn);
+  const carBtn = document.createElement('button'); carBtn.id = 'nv-car-btn'; carBtn.textContent = 'ENTER'; document.body.appendChild(carBtn);
+  const brakeBtn = document.createElement('button'); brakeBtn.id = 'nv-brake-btn'; brakeBtn.textContent = 'BRAKE'; document.body.appendChild(brakeBtn);
+  const speedoEl = document.createElement('div'); speedoEl.id = 'nv-speedo'; speedoEl.textContent = '0 KM/H'; document.body.appendChild(speedoEl);
 
-  const sprintBtn = document.createElement('button');
-  sprintBtn.id = 'nv-sprint-btn';
-  sprintBtn.className = 'nv-foot-btn';
-  sprintBtn.textContent = 'SPRINT';
-  document.body.appendChild(sprintBtn);
-
-  const carBtn = document.createElement('button');
-  carBtn.id = 'nv-car-btn';
-  carBtn.textContent = 'ENTER';
-  document.body.appendChild(carBtn);
-
-  const brakeBtn = document.createElement('button');
-  brakeBtn.id = 'nv-brake-btn';
-  brakeBtn.textContent = 'BRAKE';
-  document.body.appendChild(brakeBtn);
-
-  const speedoEl = document.createElement('div');
-  speedoEl.id = 'nv-speedo';
-  speedoEl.textContent = '0 KM/H';
-  document.body.appendChild(speedoEl);
-
-  const minimap = document.createElement('canvas');
-  minimap.id = 'nv-minimap'; minimap.width = 104; minimap.height = 104;
-  document.body.appendChild(minimap);
+  const minimap = document.createElement('canvas'); minimap.id = 'nv-minimap'; minimap.width = 104; minimap.height = 104; document.body.appendChild(minimap);
   const mctx = minimap.getContext('2d');
 
-  const fullMapOverlay = document.createElement('div');
-  fullMapOverlay.id = 'nv-fullmap-overlay';
-  const fullMapCanvas = document.createElement('canvas');
-  fullMapCanvas.id = 'nv-fullmap-canvas'; fullMapCanvas.width = 420; fullMapCanvas.height = 420;
-  const fullMapLegend = document.createElement('div');
-  fullMapLegend.id = 'nv-fullmap-legend';
-  fullMapLegend.textContent = 'CYAN: You  |  YELLOW: Rico  |  PINK: Vice Coupe  |  ORANGE: Traffic';
-  const fullMapClose = document.createElement('button');
-  fullMapClose.id = 'nv-fullmap-close'; fullMapClose.textContent = 'CLOSE MAP';
+  const fullMapOverlay = document.createElement('div'); fullMapOverlay.id = 'nv-fullmap-overlay';
+  const fullMapCanvas = document.createElement('canvas'); fullMapCanvas.id = 'nv-fullmap-canvas'; fullMapCanvas.width = 420; fullMapCanvas.height = 420;
+  const fullMapLegend = document.createElement('div'); fullMapLegend.id = 'nv-fullmap-legend';
+  fullMapLegend.textContent = 'BLUE: NVPD  |  RED: Gun Shop  |  YELLOW: Rico  |  PINK: Coupe';
+  const fullMapClose = document.createElement('button'); fullMapClose.id = 'nv-fullmap-close'; fullMapClose.textContent = 'CLOSE MAP';
   fullMapOverlay.appendChild(fullMapCanvas); fullMapOverlay.appendChild(fullMapLegend); fullMapOverlay.appendChild(fullMapClose);
   document.body.appendChild(fullMapOverlay);
   const fctx = fullMapCanvas.getContext('2d');
@@ -525,41 +340,31 @@
   fullMapClose.addEventListener('click', closeFullMap);
   fullMapOverlay.addEventListener('click', (e) => { if (e.target === fullMapOverlay) closeFullMap(); });
 
-  function triggerJump() {
-    if (!activeCar && !dialogueOpen && playerGrounded) {
-      playerVelY = 9.2;
-      playerGrounded = false;
-    }
-  }
+  function triggerJump() { if (!activeCar && !dialogueOpen && playerGrounded) { playerVelY = 9.2; playerGrounded = false; } }
   jumpBtn.addEventListener('touchstart', (e) => { e.preventDefault(); triggerJump(); }, { passive: false });
   jumpBtn.addEventListener('mousedown', triggerJump);
-
   function setSprint(state) { input.sprint = state; sprintBtn.classList.toggle('active', state); }
   sprintBtn.addEventListener('touchstart', (e) => { e.preventDefault(); setSprint(true); }, { passive: false });
   sprintBtn.addEventListener('touchend', () => setSprint(false));
   sprintBtn.addEventListener('touchcancel', () => setSprint(false));
   sprintBtn.addEventListener('mousedown', () => setSprint(true));
-  window.addEventListener('mouseup', () => { setBrake(false); setSprint(false); });
-
   function setBrake(state) { input.brake = state; brakeBtn.classList.toggle('active', state); }
   brakeBtn.addEventListener('touchstart', (e) => { e.preventDefault(); setBrake(true); }, { passive: false });
   brakeBtn.addEventListener('touchend', () => setBrake(false));
   brakeBtn.addEventListener('touchcancel', () => setBrake(false));
   brakeBtn.addEventListener('mousedown', () => setBrake(true));
+  window.addEventListener('mouseup', () => { setBrake(false); setSprint(false); });
 
-  let joyTouchId = null;
-  const maxJoyRadius = 40;
-  function resetJoystick() { joyTouchId = null; input.moveX = 0; input.moveY = 0; joyKnob.style.transform = 'translate(0px, 0px)'; }
+  let joyTouchId = null; const maxJoyRadius = 40;
+  function resetJoystick() { joyTouchId = null; input.moveX = 0; input.moveY = 0; joyKnob.style.transform = 'translate(0px,0px)'; }
   function updateJoystickFromTouch(touch) {
     const rect = joyBase.getBoundingClientRect();
-    const cx = rect.left + rect.width * 0.5, cy = rect.top + rect.height * 0.5;
-    let dx = touch.clientX - cx, dy = touch.clientY - cy;
+    let dx = touch.clientX - (rect.left + rect.width * 0.5), dy = touch.clientY - (rect.top + rect.height * 0.5);
     const dist = Math.hypot(dx, dy);
     if (dist > maxJoyRadius) { dx = (dx / dist) * maxJoyRadius; dy = (dy / dist) * maxJoyRadius; }
-    joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+    joyKnob.style.transform = `translate(${dx}px,${dy}px)`;
     input.moveX = dx / maxJoyRadius; input.moveY = -dy / maxJoyRadius;
   }
-
   joyBase.addEventListener('touchstart', (e) => { e.preventDefault(); if (fullMapOpen || dialogueOpen || joyTouchId !== null) return; const t = e.changedTouches[0]; joyTouchId = t.identifier; updateJoystickFromTouch(t); }, { passive: false });
   joyBase.addEventListener('touchmove', (e) => { e.preventDefault(); for (const t of e.changedTouches) { if (t.identifier === joyTouchId) { updateJoystickFromTouch(t); break; } } }, { passive: false });
   joyBase.addEventListener('touchend', (e) => { for (const t of e.changedTouches) { if (t.identifier === joyTouchId) resetJoystick(); } });
@@ -596,22 +401,14 @@
     keys[e.code] = true;
     if (e.code === 'KeyF' || e.code === 'KeyE') {
       const nearNpc = Math.hypot(player.position.x - npcPos.x, player.position.z - npcPos.z) <= talkRadius;
-      if (!activeCar && nearNpc && !dialogueOpen) openDialogue();
-      else toggleCar();
+      if (!activeCar && nearNpc && !dialogueOpen) openDialogue(); else toggleCar();
     }
     if (e.code === 'KeyM') (fullMapOpen ? closeFullMap() : openFullMap());
     if (e.code === 'KeyT') cycleClockMode();
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') setSprint(true);
-    if (e.code === 'Space') {
-      if (activeCar) setBrake(true);
-      else triggerJump();
-    }
+    if (e.code === 'Space') { if (activeCar) setBrake(true); else triggerJump(); }
   });
-  window.addEventListener('keyup', (e) => {
-    keys[e.code] = false;
-    if (e.code === 'Space') setBrake(false);
-    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') setSprint(false);
-  });
+  window.addEventListener('keyup', (e) => { keys[e.code] = false; if (e.code === 'Space') setBrake(false); if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') setSprint(false); });
 
   function readCombinedInput() {
     if (fullMapOpen || dialogueOpen) return { moveX: 0, moveY: 0, brake: false, sprint: false };
@@ -625,39 +422,19 @@
 
   function updateMission(dt) {
     const target = getCurrentTarget(), mission = getActiveMission();
-    if (!target || !mission || !missionActive || storyComplete) {
-      beaconGroup.visible = false;
-      syncHUD();
-      return;
-    }
-    beaconGroup.visible = true;
-    beaconGroup.position.set(target.x, 0, target.z);
-    beaconRing.rotation.z += dt * 1.4;
-
+    if (!target || !mission || !missionActive || storyComplete) { beaconGroup.visible = false; syncHUD(); return; }
+    beaconGroup.visible = true; beaconGroup.position.set(target.x, 0, target.z); beaconRing.rotation.z += dt * 1.4;
     missionTimer -= dt;
-    if (missionTimer <= 0) {
-      pointIndex = 0; missionTimer = mission.timeLimit; missionActive = false;
-      syncHUD();
-      openDialogue({ title: `${mission.title} — Failed`, line: 'Clock ran out. Talk to me again when you want another run.' });
-      return;
-    }
-
+    if (missionTimer <= 0) { pointIndex = 0; missionTimer = mission.timeLimit; missionActive = false; syncHUD(); openDialogue({ title: `${mission.title} — Failed`, line: 'Clock ran out. Talk to me when ready to retry.' }); return; }
     const pos = activeCar ? activeCar.mesh.position : player.position;
     if (Math.hypot(pos.x - target.x, pos.z - target.z) <= mission.radius) {
-      if (pointIndex + 1 < mission.points.length) {
-        pointIndex += 1;
-      } else {
-        cash += mission.reward;
-        missionActive = false;
+      if (pointIndex + 1 < mission.points.length) pointIndex += 1;
+      else {
+        cash += mission.reward; missionActive = false;
         if (missionIndex + 1 < STORY_MISSIONS.length) {
-          missionIndex += 1; pointIndex = 0; missionTimer = STORY_MISSIONS[missionIndex].timeLimit;
-          syncHUD();
+          missionIndex += 1; pointIndex = 0; missionTimer = STORY_MISSIONS[missionIndex].timeLimit; syncHUD();
           openDialogue({ title: `Paid +$${mission.reward.toLocaleString()}`, line: `Nice work. Next briefing ready: ${STORY_MISSIONS[missionIndex].title}.` });
-        } else {
-          storyComplete = true;
-          syncHUD();
-          openDialogue({ title: 'Story Complete', line: `Total earned: $${cash.toLocaleString()}. Enjoy free-roam.` });
-        }
+        } else { storyComplete = true; syncHUD(); openDialogue({ title: 'Story Complete', line: `Total earned: $${cash.toLocaleString()}. Enjoy free-roam.` }); }
       }
     }
     syncHUD();
@@ -686,8 +463,7 @@
     if (trafficReady && typeof window.NeonViceTraffic.setNightFactor === 'function') window.NeonViceTraffic.setNightFactor(night);
 
     const hh = String(Math.floor(timeOfDay)).padStart(2, '0'), mm = String(Math.floor((timeOfDay % 1) * 60)).padStart(2, '0');
-    const modeSuffix = timePaused ? '·LOCK' : '';
-    clockBtn.textContent = `${hh}:${mm} ${night > 0.62 ? 'NIGHT' : dusk > 0.35 ? 'DUSK' : 'DAY'}${modeSuffix}`;
+    clockBtn.textContent = `${hh}:${mm} ${night > 0.62 ? 'NIGHT' : dusk > 0.35 ? 'DUSK' : 'DAY'}${timePaused ? '·LOCK' : ''}`;
   }
 
   function renderMapScene(ctx, w, h, centerX, centerZ, scale, circular) {
@@ -706,33 +482,31 @@
     ctx.fillStyle = '#47306b';
     for (const c of cityColliders) { const [bx, bz] = toMap(c.x - c.halfW, c.z - c.halfD); ctx.fillRect(bx, bz, Math.max(1.5, c.w * scale), Math.max(1.5, c.d * scale)); }
 
+    // Gun Shop (red) & NVPD Police Station (blue)
+    const [gx, gz] = toMap(gunShopPos.x, gunShopPos.z);
+    ctx.fillStyle = '#ff2a4b'; ctx.fillRect(gx - 3.5, gz - 3.5, 7, 7);
+    const [pdx, pdz] = toMap(policeStationPos.x, policeStationPos.z);
+    ctx.fillStyle = '#38bdf8'; ctx.fillRect(pdx - 4, pdz - 4, 8, 8);
+
     if (trafficReady) {
       ctx.fillStyle = '#fb8500';
-      for (const ai of window.NeonViceTraffic.list) {
-        const [ax, az] = toMap(ai.mesh.position.x, ai.mesh.position.z);
-        ctx.fillRect(ax - 1.8, az - 1.8, 3.6, 3.6);
-      }
+      for (const ai of window.NeonViceTraffic.list) { const [ax, az] = toMap(ai.mesh.position.x, ai.mesh.position.z); ctx.fillRect(ax - 1.6, az - 1.6, 3.2, 3.2); }
     }
 
-    if (!storyComplete) {
-      const [nx, nz] = toMap(npcPos.x, npcPos.z);
-      ctx.fillStyle = '#ffe680';
-      ctx.beginPath(); ctx.arc(nx, nz, circular ? 3.8 : 6.5, 0, Math.PI * 2); ctx.fill();
-    }
+    if (!storyComplete) { const [nx, nz] = toMap(npcPos.x, npcPos.z); ctx.fillStyle = '#ffe680'; ctx.beginPath(); ctx.arc(nx, nz, circular ? 3.8 : 6.5, 0, Math.PI * 2); ctx.fill(); }
 
     if (carsReady && window.NeonViceCars.list) {
       for (const car of window.NeonViceCars.list) {
         const [mx, mz] = toMap(car.mesh.position.x, car.mesh.position.z);
-        ctx.fillStyle = car.id === 'vice_coupe' ? '#ff2a85' : '#ffbe0b';
-        ctx.beginPath(); ctx.arc(mx, mz, circular ? 3.5 : 6, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = car.isPolice ? '#3b82f6' : (car.id === 'vice_coupe' ? '#ff2a85' : '#ffbe0b');
+        ctx.beginPath(); ctx.arc(mx, mz, circular ? 3.4 : 5.5, 0, Math.PI * 2); ctx.fill();
       }
     }
 
     const target = getCurrentTarget(), px = activeCar ? activeCar.mesh.position.x : player.position.x, pz = activeCar ? activeCar.mesh.position.z : player.position.z;
     if (target) {
       const [tx, tz] = toMap(target.x, target.z);
-      ctx.strokeStyle = '#ffbe0b'; ctx.lineWidth = circular ? 2 : 3;
-      ctx.beginPath(); ctx.arc(tx, tz, circular ? 6 : 11, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = '#ffbe0b'; ctx.lineWidth = circular ? 2 : 3; ctx.beginPath(); ctx.arc(tx, tz, circular ? 6 : 11, 0, Math.PI * 2); ctx.stroke();
       if (circular) {
         const ang = Math.atan2(target.z - pz, target.x - px), rad = w * 0.5 - 9;
         ctx.fillStyle = '#ffbe0b'; ctx.beginPath(); ctx.arc(w * 0.5 + Math.cos(ang) * rad, h * 0.5 + Math.sin(ang) * rad, 3.2, 0, Math.PI * 2); ctx.fill();
@@ -761,10 +535,7 @@
     npcMarker.position.y = 2.45 + Math.sin(clock.elapsedTime * 3.5) * 0.18;
     npcMarker.rotation.y += dt * 1.8;
 
-    if (heat > 0) {
-      heatDecayTimer += dt;
-      if (heatDecayTimer > 14) { heat -= 1; heatDecayTimer = 0; syncHUD(); }
-    }
+    if (heat > 0) { heatDecayTimer += dt; if (heatDecayTimer > 14) { heat -= 1; heatDecayTimer = 0; syncHUD(); } }
 
     updateDayNight(dt);
     updateMission(dt);
@@ -772,20 +543,12 @@
     const currentInput = readCombinedInput();
 
     if (activeCar) {
-      talkBtn.classList.remove('visible');
-      jumpBtn.classList.remove('visible');
-      sprintBtn.classList.remove('visible');
-
+      talkBtn.classList.remove('visible'); jumpBtn.classList.remove('visible'); sprintBtn.classList.remove('visible');
       if (carsReady) window.NeonViceCars.update(dt, currentInput, activeCar, resolveCircleCollisions);
-      if (trafficReady) {
-        window.NeonViceTraffic.update(dt, activeCar, resolveCircleCollisions, () => {
-          heat = Math.min(3, heat + 1); heatDecayTimer = 0; syncHUD();
-        });
-      }
+      if (trafficReady) window.NeonViceTraffic.update(dt, activeCar, resolveCircleCollisions, () => { heat = Math.min(3, heat + 1); heatDecayTimer = 0; syncHUD(); });
       player.position.copy(activeCar.mesh.position);
       carBtn.textContent = 'EXIT'; carBtn.classList.add('visible'); brakeBtn.classList.add('visible'); speedoEl.classList.add('visible');
       speedoEl.textContent = `${Math.round(Math.abs(activeCar.speed) * 3.6)} KM/H`;
-
       const carYaw = activeCar.mesh.rotation.y;
       camera.position.lerp(new THREE.Vector3(activeCar.mesh.position.x - Math.sin(carYaw) * 9.5, activeCar.mesh.position.y + 4.2, activeCar.mesh.position.z - Math.cos(carYaw) * 9.5), 0.12);
       camera.lookAt(activeCar.mesh.position.x, activeCar.mesh.position.y + 1.2, activeCar.mesh.position.z);
@@ -801,47 +564,31 @@
       const activeSpeed = currentInput.sprint ? sprintSpeed : walkSpeed;
 
       if (mag > 0.05) {
-        const nx = moveVecX / Math.max(1, mag), nz = moveVecZ / Math.max(1, mag);
-        player.position.x += nx * activeSpeed * dt;
-        player.position.z += nz * activeSpeed * dt;
+        player.position.x += (moveVecX / Math.max(1, mag)) * activeSpeed * dt;
+        player.position.z += (moveVecZ / Math.max(1, mag)) * activeSpeed * dt;
         resolveCircleCollisions(player.position, 0.55);
-        player.rotation.y = Math.atan2(nx, nz);
+        player.rotation.y = Math.atan2(moveVecX, moveVecZ);
       }
 
-      // Gravity & jump
       if (!playerGrounded || playerVelY !== 0) {
-        playerVelY -= 24 * dt;
-        player.position.y += playerVelY * dt;
-        if (player.position.y <= 0) {
-          player.position.y = 0;
-          playerVelY = 0;
-          playerGrounded = true;
-        }
+        playerVelY -= 24 * dt; player.position.y += playerVelY * dt;
+        if (player.position.y <= 0) { player.position.y = 0; playerVelY = 0; playerGrounded = true; }
       }
 
       if (window.NeonVicePlayer && typeof window.NeonVicePlayer.updateAnim === 'function') {
-        const speedRatio = mag > 0.05 ? (currentInput.sprint ? 1.0 : 0.6) : 0;
-        window.NeonVicePlayer.updateAnim(player, dt, speedRatio, !playerGrounded);
+        window.NeonVicePlayer.updateAnim(player, dt, mag > 0.05 ? (currentInput.sprint ? 1.0 : 0.6) : 0, !playerGrounded);
       }
 
       const npcDist = Math.hypot(player.position.x - npcPos.x, player.position.z - npcPos.z);
-      if (npcDist <= talkRadius && !storyComplete) {
-        talkBtn.textContent = missionActive ? 'TALK TO RICO' : 'START STORY';
-        talkBtn.classList.add('visible');
-      } else {
-        talkBtn.classList.remove('visible');
-      }
+      if (npcDist <= talkRadius && !storyComplete) { talkBtn.textContent = missionActive ? 'TALK TO RICO' : 'START STORY'; talkBtn.classList.add('visible'); }
+      else talkBtn.classList.remove('visible');
 
       const { car, dist } = findNearestCar();
       if (car && dist <= enterRadius) {
-        carBtn.textContent = `ENTER ${car.name.toUpperCase()}`;
-        carBtn.classList.add('visible');
-        jumpBtn.classList.remove('visible');
-        sprintBtn.classList.remove('visible');
+        carBtn.textContent = `ENTER ${car.name.toUpperCase()}`; carBtn.classList.add('visible');
+        jumpBtn.classList.remove('visible'); sprintBtn.classList.remove('visible');
       } else {
-        carBtn.classList.remove('visible');
-        jumpBtn.classList.add('visible');
-        sprintBtn.classList.add('visible');
+        carBtn.classList.remove('visible'); jumpBtn.classList.add('visible'); sprintBtn.classList.add('visible');
       }
 
       camera.position.lerp(new THREE.Vector3(player.position.x + Math.sin(camYaw) * Math.cos(camPitch) * camDist, player.position.y + Math.sin(camPitch) * camDist + 1.6, player.position.z + Math.cos(camYaw) * Math.cos(camPitch) * camDist), 0.18);
