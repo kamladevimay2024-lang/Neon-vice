@@ -1,8 +1,12 @@
-// city.js - Full replacement for Neon Vice Round 3
-// Exposes: window.NeonViceCity.init(scene, THREE)
+// city.js - Full replacement for Neon Vice Round 4
+// Exposes: window.NeonViceCity = { init(scene, THREE), colliders, bounds }
 
 window.NeonViceCity = (function () {
+  const colliders = [];
+  const bounds = { minX: -145, maxX: 145, minZ: -145, maxZ: 145 };
+
   function init(scene, THREE) {
+    colliders.length = 0;
     const cityGroup = new THREE.Group();
 
     // Base ground
@@ -21,26 +25,23 @@ window.NeonViceCity = (function () {
     grid.position.y = -0.01;
     cityGroup.add(grid);
 
-    // Roads (dark asphalt with dashed center lines)
+    // Roads
     const roadMat = new THREE.MeshStandardMaterial({
       color: 0x1b1e29,
       roughness: 0.85
     });
     const lineMat = new THREE.MeshBasicMaterial({ color: 0xffbe0b });
 
-    // Main North-South Boulevard along X = 0 (where player & Vice Coupe spawn)
     const mainRoadNS = new THREE.Mesh(new THREE.PlaneGeometry(14, 240), roadMat);
     mainRoadNS.rotation.x = -Math.PI * 0.5;
     mainRoadNS.position.set(0, 0.01, 0);
     cityGroup.add(mainRoadNS);
 
-    // Cross East-West Avenue along Z = 40
     const crossRoadEW = new THREE.Mesh(new THREE.PlaneGeometry(240, 12), roadMat);
     crossRoadEW.rotation.x = -Math.PI * 0.5;
     crossRoadEW.position.set(0, 0.01, 40);
     cityGroup.add(crossRoadEW);
 
-    // Dashed yellow line on main road
     for (let z = -110; z <= 110; z += 8) {
       const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 3.6), lineMat);
       dash.rotation.x = -Math.PI * 0.5;
@@ -56,7 +57,7 @@ window.NeonViceCity = (function () {
       cityGroup.add(sw);
     }
 
-    // Simple waterfront patch near Ocean Cruiser (x: 26, z: 22)
+    // Waterfront patch near Ocean Cruiser (x: 26, z: 22)
     const waterMat = new THREE.MeshStandardMaterial({
       color: 0x0a3d62,
       emissive: 0x005f73,
@@ -69,7 +70,7 @@ window.NeonViceCity = (function () {
     water.position.set(36, -0.005, 16);
     cityGroup.add(water);
 
-    // Neon building materials
+    // Neon buildings + solid AABB colliders
     const bldgColors = [0x1b1f3b, 0x231942, 0x162447, 0x2b2d42];
     const trimColors = [0xff2a85, 0x00f5d4, 0xffbe0b, 0x9b5de5];
 
@@ -83,20 +84,26 @@ window.NeonViceCity = (function () {
       mesh.position.set(x, h * 0.5, z);
       cityGroup.add(mesh);
 
-      // Glowing neon roof trim
+      colliders.push({
+        x,
+        z,
+        halfW: w * 0.5,
+        halfD: d * 0.5,
+        w,
+        d
+      });
+
       const trimColor = trimColors[idx % trimColors.length];
       const trimMat = new THREE.MeshBasicMaterial({ color: trimColor });
       const roofTrim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.3, 0.35, d + 0.3), trimMat);
       roofTrim.position.set(x, h + 0.15, z);
       cityGroup.add(roofTrim);
 
-      // Vertical neon strip on street-facing side
       const stripX = x < 0 ? x + w * 0.5 + 0.08 : x - w * 0.5 - 0.08;
       const vStrip = new THREE.Mesh(new THREE.BoxGeometry(0.18, h * 0.78, 0.35), trimMat);
       vStrip.position.set(stripX, h * 0.5, z);
       cityGroup.add(vStrip);
 
-      // Simple lit window bands
       const winMat = new THREE.MeshBasicMaterial({
         color: 0xffe699,
         transparent: true,
@@ -110,7 +117,6 @@ window.NeonViceCity = (function () {
       }
     }
 
-    // West side skyline (clear of road and spawn)
     const westBlocks = [
       [-19, -52, 14, 24, 16],
       [-20, -28, 16, 36, 18],
@@ -124,7 +130,6 @@ window.NeonViceCity = (function () {
     ];
     westBlocks.forEach((b, i) => addBuilding(b[0], b[1], b[2], b[3], b[4], i));
 
-    // East side skyline (kept clear around water patch at x=26..58, z=-10..42)
     const eastBlocks = [
       [19, -50, 14, 28, 16],
       [20, -26, 16, 38, 16],
@@ -156,5 +161,5 @@ window.NeonViceCity = (function () {
     return cityGroup;
   }
 
-  return { init };
+  return { init, colliders, bounds };
 })();
