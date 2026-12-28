@@ -1,5 +1,5 @@
-// cars.js - Full replacement for Neon Vice Round 14
-// Places Vice Coupe & Ocean Cruiser cleanly inside the roadside parking lot (X=22.5, Z=18).
+// cars.js - Full replacement for Neon Vice Round 15
+// Parks Vice Coupe & Ocean Cruiser parallel inside X=18..36 lot (zero lateral road overlap).
 
 window.NeonViceCars = (function () {
   const cars = [];
@@ -72,9 +72,9 @@ window.NeonViceCars = (function () {
     cars.length = 0;
 
     const specs = [
-      // Parked in separate stalls inside X=13.5..31.5 lot, facing west toward the road exit
-      { id: 'vice_coupe', name: 'Vice Coupe', x: 22.5, y: 0, z: 14, yaw: -Math.PI * 0.5, width: 2.1, height: 0.85, length: 4.4, maxSpeed: 34, accel: 38, turnRate: 2.4, radius: 2.15, bodyColor: 0xff2a85, trimColor: 0x00f5d4, isPolice: false },
-      { id: 'ocean_cruiser', name: 'Ocean Cruiser', x: 22.5, y: 0.02, z: 22, yaw: -Math.PI * 0.5, width: 2.7, height: 1.05, length: 5.8, maxSpeed: 28, accel: 28, turnRate: 1.75, radius: 2.8, bodyColor: 0x1b4965, trimColor: 0xffbe0b, isPolice: false },
+      // Side-by-side inside X=18..36 lot, facing north (yaw = 0) completely parallel to road
+      { id: 'vice_coupe', name: 'Vice Coupe', x: 24.5, y: 0, z: 18, yaw: 0, width: 2.1, height: 0.85, length: 4.4, maxSpeed: 34, accel: 38, turnRate: 2.4, radius: 2.15, bodyColor: 0xff2a85, trimColor: 0x00f5d4, isPolice: false },
+      { id: 'ocean_cruiser', name: 'Ocean Cruiser', x: 29.5, y: 0.02, z: 18, yaw: 0, width: 2.7, height: 1.05, length: 5.8, maxSpeed: 28, accel: 28, turnRate: 1.75, radius: 2.8, bodyColor: 0x1b4965, trimColor: 0xffbe0b, isPolice: false },
       // NVPD Police Station Lot
       { id: 'cop_1', name: 'NVPD Cruiser', x: -26, y: 0, z: -68, yaw: 0, width: 2.15, height: 0.9, length: 4.6, maxSpeed: 33, accel: 36, turnRate: 2.3, radius: 2.2, bodyColor: 0x0f172a, trimColor: 0xf8fafc, isPolice: true },
       { id: 'cop_2', name: 'NVPD Interceptor', x: -26, y: 0, z: -76, yaw: Math.PI, width: 2.15, height: 0.9, length: 4.6, maxSpeed: 35, accel: 38, turnRate: 2.35, radius: 2.2, bodyColor: 0x0f172a, trimColor: 0xf8fafc, isPolice: true }
