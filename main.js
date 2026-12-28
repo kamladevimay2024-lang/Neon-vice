@@ -1,6 +1,5 @@
-// main.js - Full replacement for Neon Vice Round 4
-// Adds: Building collisions, top-right Radar Minimap, KM/H Speedometer,
-//       and BRAKE/DRIFT button when driving.
+// main.js - Full replacement for Neon Vice Round 4.1
+// Adds: Tappable minimap -> Full-screen map modal, car-vs-car collision support.
 
 (function () {
   const statusEl = document.getElementById('status');
@@ -53,7 +52,6 @@
     scene.add(grid);
   }
 
-  // Circle vs AABB collision push-out + world bounds
   function resolveCircleCollisions(pos, radius) {
     let hit = false;
 
@@ -77,7 +75,6 @@
           pos.x += (dx / dist) * push;
           pos.z += (dz / dist) * push;
         } else {
-          // Center inside box fallback
           pos.x += radius;
         }
       }
@@ -103,7 +100,7 @@
   if (window.NeonViceCars && typeof window.NeonViceCars.init === 'function') {
     window.NeonViceCars.init(scene, THREE);
     carsReady = true;
-    setStatus('Round 4 Ready: Collisions + Minimap + Brake.');
+    setStatus('Round 4.1: Car collisions + Full map tap.');
   } else {
     setStatus('WARNING: cars.js not loaded or missing init().');
   }
@@ -111,6 +108,7 @@
   // --- State ---
   let activeCar = null;
   let exitCooldown = 0;
+  let fullMapOpen = false;
   const enterRadius = 4.8;
   const walkSpeed = 9.0;
 
@@ -202,11 +200,46 @@
       width: 112px;
       height: 112px;
       border-radius: 50%;
-      border: 2px solid rgba(0, 245, 212, 0.75);
+      border: 2px solid rgba(0, 245, 212, 0.85);
       background: rgba(11, 14, 26, 0.85);
-      z-index: 25;
-      pointer-events: none;
-      box-shadow: 0 0 12px rgba(0, 245, 212, 0.25);
+      z-index: 35;
+      cursor: pointer;
+      touch-action: manipulation;
+      box-shadow: 0 0 12px rgba(0, 245, 212, 0.35);
+    }
+    #nv-fullmap-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(6, 9, 18, 0.92);
+      z-index: 60;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      touch-action: none;
+    }
+    #nv-fullmap-overlay.open { display: flex; }
+    #nv-fullmap-canvas {
+      width: min(88vw, 420px);
+      height: min(72vh, 420px);
+      border-radius: 16px;
+      border: 2px solid #00f5d4;
+      background: #0d1222;
+    }
+    #nv-fullmap-close {
+      padding: 12px 28px;
+      border-radius: 12px;
+      border: 2px solid #ff2a85;
+      background: #181028;
+      color: #fff;
+      font: bold 15px sans-serif;
+      touch-action: manipulation;
+    }
+    #nv-fullmap-legend {
+      color: #cbd5e1;
+      font: 12px monospace;
+      text-align: center;
     }
   `;
   document.head.appendChild(uiStyle);
@@ -237,7 +270,7 @@
   speedoEl.textContent = '0 KM/H';
   document.body.appendChild(speedoEl);
 
-  // Radar Minimap
+  // Radar Minimap (tappable to open full map)
   const minimap = document.createElement('canvas');
   minimap.id = 'nv-minimap';
   minimap.width = 112;
@@ -245,7 +278,54 @@
   document.body.appendChild(minimap);
   const mctx = minimap.getContext('2d');
 
-  // Brake button touch/mouse events
+  // Full-Screen Map Overlay
+  const fullMapOverlay = document.createElement('div');
+  fullMapOverlay.id = 'nv-fullmap-overlay';
+  const fullMapCanvas = document.createElement('canvas');
+  fullMapCanvas.id = 'nv-fullmap-canvas';
+  fullMapCanvas.width = 420;
+  fullMapCanvas.height = 420;
+  const fullMapLegend = document.createElement('div');
+  fullMapLegend.id = 'nv-fullmap-legend';
+  fullMapLegend.textContent = 'CYAN: You  |  PINK: Vice Coupe  |  GOLD: Ocean Cruiser';
+  const fullMapClose = document.createElement('button');
+  fullMapClose.id = 'nv-fullmap-close';
+  fullMapClose.textContent = 'CLOSE MAP';
+  fullMapOverlay.appendChild(fullMapCanvas);
+  fullMapOverlay.appendChild(fullMapLegend);
+  fullMapOverlay.appendChild(fullMapClose);
+  document.body.appendChild(fullMapOverlay);
+  const fctx = fullMapCanvas.getContext('2d');
+
+  function openFullMap() {
+    fullMapOpen = true;
+    fullMapOverlay.classList.add('open');
+    resetJoystick();
+    setBrake(false);
+    drawFullMap();
+  }
+
+  function closeFullMap() {
+    fullMapOpen = false;
+    fullMapOverlay.classList.remove('open');
+  }
+
+  minimap.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openFullMap();
+  });
+  minimap.addEventListener('touchend', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openFullMap();
+  }, { passive: false });
+
+  fullMapClose.addEventListener('click', closeFullMap);
+  fullMapOverlay.addEventListener('click', (e) => {
+    if (e.target === fullMapOverlay) closeFullMap();
+  });
+
+  // Brake button events
   function setBrake(state) {
     input.brake = state;
     brakeBtn.classList.toggle('active', state);
@@ -287,7 +367,7 @@
 
   joyBase.addEventListener('touchstart', (e) => {
     e.preventDefault();
-    if (joyTouchId !== null) return;
+    if (fullMapOpen || joyTouchId !== null) return;
     const t = e.changedTouches[0];
     joyTouchId = t.identifier;
     updateJoystickFromTouch(t);
@@ -316,6 +396,7 @@
   let lastOrbitY = 0;
 
   renderer.domElement.addEventListener('touchstart', (e) => {
+    if (fullMapOpen) return;
     for (const t of e.changedTouches) {
       if (orbitTouchId === null && t.identifier !== joyTouchId) {
         orbitTouchId = t.identifier;
@@ -326,6 +407,7 @@
   }, { passive: true });
 
   renderer.domElement.addEventListener('touchmove', (e) => {
+    if (fullMapOpen) return;
     for (const t of e.changedTouches) {
       if (t.identifier === orbitTouchId) {
         const dx = t.clientX - lastOrbitX;
@@ -394,6 +476,7 @@
   window.addEventListener('keydown', (e) => {
     keys[e.code] = true;
     if (e.code === 'KeyF' || e.code === 'KeyE') toggleCar();
+    if (e.code === 'KeyM') (fullMapOpen ? closeFullMap() : openFullMap());
     if (e.code === 'Space') setBrake(true);
   });
   window.addEventListener('keyup', (e) => {
@@ -402,6 +485,7 @@
   });
 
   function readCombinedInput() {
+    if (fullMapOpen) return { moveX: 0, moveY: 0, brake: false };
     let mx = input.moveX;
     let my = input.moveY;
     if (keys['KeyW'] || keys['ArrowUp']) my = 1;
@@ -411,70 +495,90 @@
     return { moveX: mx, moveY: my, brake: input.brake };
   }
 
-  function drawMinimap() {
-    const r = minimap.width * 0.5;
-    const scale = 0.85; // px per world unit
-    const cx = activeCar ? activeCar.mesh.position.x : player.position.x;
-    const cz = activeCar ? activeCar.mesh.position.z : player.position.z;
+  function renderMapScene(ctx, w, h, centerX, centerZ, scale, circular) {
+    ctx.clearRect(0, 0, w, h);
+    ctx.save();
 
-    mctx.clearRect(0, 0, minimap.width, minimap.height);
-    mctx.save();
-    mctx.beginPath();
-    mctx.arc(r, r, r - 2, 0, Math.PI * 2);
-    mctx.clip();
+    if (circular) {
+      const r = w * 0.5;
+      ctx.beginPath();
+      ctx.arc(r, r, r - 2, 0, Math.PI * 2);
+      ctx.clip();
+    }
 
-    // Background
-    mctx.fillStyle = '#0e1324';
-    mctx.fillRect(0, 0, minimap.width, minimap.height);
+    ctx.fillStyle = '#0e1324';
+    ctx.fillRect(0, 0, w, h);
 
-    // Helper world -> radar
     function toMap(wx, wz) {
-      return [r + (wx - cx) * scale, r + (wz - cz) * scale];
+      return [w * 0.5 + (wx - centerX) * scale, h * 0.5 + (wz - centerZ) * scale];
     }
 
     // Roads
-    mctx.fillStyle = '#252b3f';
+    ctx.fillStyle = '#252b3f';
     const [rx, rz] = toMap(-7, -120);
-    mctx.fillRect(rx, rz, 14 * scale, 240 * scale);
+    ctx.fillRect(rx, rz, 14 * scale, 240 * scale);
     const [cxr, czr] = toMap(-120, 34);
-    mctx.fillRect(cxr, czr, 240 * scale, 12 * scale);
+    ctx.fillRect(cxr, czr, 240 * scale, 12 * scale);
 
     // Waterfront
-    mctx.fillStyle = '#0a4f78';
+    ctx.fillStyle = '#0a4f78';
     const [wx, wz] = toMap(13, -10);
-    mctx.fillRect(wx, wz, 46 * scale, 52 * scale);
+    ctx.fillRect(wx, wz, 46 * scale, 52 * scale);
 
     // Buildings
-    mctx.fillStyle = '#47306b';
+    ctx.fillStyle = '#47306b';
     for (const c of cityColliders) {
       const [bx, bz] = toMap(c.x - c.halfW, c.z - c.halfD);
-      mctx.fillRect(bx, bz, c.w * scale, c.d * scale);
+      ctx.fillRect(bx, bz, c.w * scale, c.d * scale);
     }
 
     // Vehicles
     if (carsReady && window.NeonViceCars.list) {
       for (const car of window.NeonViceCars.list) {
         const [mx, mz] = toMap(car.mesh.position.x, car.mesh.position.z);
-        mctx.fillStyle = car.id === 'vice_coupe' ? '#ff2a85' : '#ffbe0b';
-        mctx.beginPath();
-        mctx.arc(mx, mz, 3.6, 0, Math.PI * 2);
-        mctx.fill();
+        ctx.fillStyle = car.id === 'vice_coupe' ? '#ff2a85' : '#ffbe0b';
+        ctx.beginPath();
+        ctx.arc(mx, mz, circular ? 3.8 : 7, 0, Math.PI * 2);
+        ctx.fill();
       }
     }
 
-    // Player / Active Car Arrow at center
+    // Player / Active Car Arrow
+    const px = activeCar ? activeCar.mesh.position.x : player.position.x;
+    const pz = activeCar ? activeCar.mesh.position.z : player.position.z;
+    const [arrowX, arrowY] = toMap(px, pz);
     const yaw = activeCar ? activeCar.mesh.rotation.y : player.rotation.y;
-    mctx.translate(r, r);
-    mctx.rotate(-yaw + Math.PI);
-    mctx.fillStyle = '#00f5d4';
-    mctx.beginPath();
-    mctx.moveTo(0, -6);
-    mctx.lineTo(4.5, 5);
-    mctx.lineTo(-4.5, 5);
-    mctx.closePath();
-    mctx.fill();
 
-    mctx.restore();
+    ctx.save();
+    ctx.translate(arrowX, arrowY);
+    ctx.rotate(-yaw + Math.PI);
+    ctx.fillStyle = '#00f5d4';
+    ctx.beginPath();
+    if (circular) {
+      ctx.moveTo(0, -6);
+      ctx.lineTo(4.5, 5);
+      ctx.lineTo(-4.5, 5);
+    } else {
+      ctx.moveTo(0, -10);
+      ctx.lineTo(7, 9);
+      ctx.lineTo(-7, 9);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    ctx.restore();
+  }
+
+  function drawMinimap() {
+    const cx = activeCar ? activeCar.mesh.position.x : player.position.x;
+    const cz = activeCar ? activeCar.mesh.position.z : player.position.z;
+    renderMapScene(mctx, minimap.width, minimap.height, cx, cz, 0.85, true);
+  }
+
+  function drawFullMap() {
+    // Shows full city overview centered around (0, 15)
+    renderMapScene(fctx, fullMapCanvas.width, fullMapCanvas.height, 0, 15, 1.55, false);
   }
 
   window.addEventListener('resize', () => {
@@ -562,6 +666,7 @@
     }
 
     drawMinimap();
+    if (fullMapOpen) drawFullMap();
     renderer.render(scene, camera);
   }
 
