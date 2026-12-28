@@ -3,38 +3,43 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Neon Vice 3D - Round 3</title>
-  <link rel="stylesheet" href="style.css" />
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <title>Neon Vice</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0b0e1a;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #status {
+      position: fixed;
+      top: 10px;
+      left: 10px;
+      z-index: 30;
+      color: #00f5d4;
+      font: 13px monospace;
+      background: rgba(0, 0, 0, 0.65);
+      padding: 6px 10px;
+      border-radius: 6px;
+      pointer-events: none;
+    }
+  </style>
 </head>
 <body>
-  <div id="game-wrap"></div>
+  <div id="status">Starting...</div>
 
-  <div id="hud" class="hidden">
-    <div id="status">Swipe screen to orbit • Joystick to walk</div>
-    <button id="car-btn" class="hidden" type="button">ENTER CAR</button>
-    <div id="drive-controls" class="hidden">
-      <button id="btn-left" type="button">◀</button>
-      <button id="btn-right" type="button">▶</button>
-      <button id="btn-brake" type="button">REV</button>
-      <button id="btn-gas" type="button">GAS</button>
-    </div>
-    <div id="joy-zone">
-      <div id="joy-base">
-        <div id="joy-knob"></div>
-      </div>
-    </div>
-  </div>
+  <!-- Three.js -->
+  <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
 
-  <div id="start-overlay">
-    <h1>NEON VICE 3D</h1>
-    <p>Round 3: Walk, Orbit & Drive (Landscape)</p>
-    <button id="play-btn" type="button">TAP TO PLAY</button>
-  </div>
-
-  <script src="city.js"></script>
-  <script src="player.js"></script>
-  <script src="cars.js"></script>
-  <script src="main.js"></script>
+  <!-- Game files (order matters) -->
+  <script src="city.js?v=3"></script>
+  <script src="player.js?v=3"></script>
+  <script src="cars.js?v=3"></script>
+  <script src="main.js?v=3"></script>
 </body>
 </html>
