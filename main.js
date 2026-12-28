@@ -8,6 +8,10 @@
   const joyZone = document.getElementById('joy-zone');
   const joyKnob = document.getElementById('joy-knob');
 
+  const carBtn = document.getElementById('car-btn');
+  const driveControls = document.getElementById('drive-controls');
+  const driveState = { gas: false, brake: false, left: false, right: false };
+
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x23163b);
   scene.fog = new THREE.FogExp2(0x23163b, 0.0085);
@@ -26,6 +30,7 @@
 
   window.createCity(scene);
   const player = window.createPlayer(scene);
+  const cars = window.createCars(scene);
 
   const joy = { active: false, id: null, dx: 0, dy: 0 };
   const maxR = 42;
@@ -81,7 +86,46 @@
     joy.dy = oy / maxR;
   }
 
-  // Swipe-to-orbit camera on the rest of the screen
+  function bindHold(el, key) {
+    const on = () => { driveState[key] = true; };
+    const off = () => { driveState[key] = false; };
+    el.addEventListener('touchstart', on, { passive: true });
+    el.addEventListener('touchend', off, { passive: true });
+    el.addEventListener('touchcancel', off, { passive: true });
+    el.addEventListener('mousedown', on);
+    window.addEventListener('mouseup', off);
+  }
+
+  bindHold(document.getElementById('btn-gas'), 'gas');
+  bindHold(document.getElementById('btn-brake'), 'brake');
+  bindHold(document.getElementById('btn-left'), 'left');
+  bindHold(document.getElementById('btn-right'), 'right');
+
+  function toggleCar() {
+    if (cars.activeCar) {
+      const car = cars.activeCar;
+      cars.activeCar = null;
+      player.mesh.visible = true;
+      player.mesh.position.set(
+        car.mesh.position.x + Math.cos(car.mesh.rotation.y) * 2.6,
+        0,
+        car.mesh.position.z - Math.sin(car.mesh.rotation.y) * 2.6
+      );
+      driveControls.classList.add('hidden');
+      carBtn.textContent = 'ENTER CAR';
+    } else {
+      const near = cars.findNearby(player.mesh.position);
+      if (!near) return;
+      cars.activeCar = near;
+      player.mesh.visible = false;
+      driveControls.classList.remove('hidden');
+      carBtn.textContent = 'EXIT CAR';
+    }
+  }
+
+  carBtn.addEventListener('click', toggleCar);
+  carBtn.addEventListener('touchend', toggleCar, { passive: true });
+
   const camOrbit = {
     yaw: 0,
     pitch: 0.48,
@@ -165,28 +209,40 @@
     const dt = Math.min((now - lastTime) / 1000, 0.05);
     lastTime = now;
 
-    let ix = joy.dx;
-    let iz = joy.dy;
-    if (keys['KeyA'] || keys['ArrowLeft']) ix -= 1;
-    if (keys['KeyD'] || keys['ArrowRight']) ix += 1;
-    if (keys['KeyW'] || keys['ArrowUp']) iz -= 1;
-    if (keys['KeyS'] || keys['ArrowDown']) iz += 1;
+    const ix = joy.dx + ((keys['KeyA'] || keys['ArrowLeft']) ? -1 : 0) + ((keys['KeyD'] || keys['ArrowRight']) ? 1 : 0);
+    const iz = joy.dy + ((keys['KeyW'] || keys['ArrowUp']) ? -1 : 0) + ((keys['KeyS'] || keys['ArrowDown']) ? 1 : 0);
 
-    const moved = player.update(dt, ix, iz, camOrbit.yaw);
-    if (moved) {
-      statusEl.textContent = `Moving (${player.mesh.position.x.toFixed(1)}, ${player.mesh.position.z.toFixed(1)})`;
+    let focusPos = player.mesh.position;
+
+    if (cars.activeCar) {
+      const throttle =
+        (driveState.gas || keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) -
+        (driveState.brake || keys['KeyS'] || keys['ArrowDown'] ? 1 : 0);
+      const turnInput =
+        (driveState.right || keys['KeyD'] || keys['ArrowRight'] ? 1 : 0) -
+        (driveState.left || keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0);
+
+      cars.update(dt, throttle, turnInput);
+      focusPos = cars.activeCar.mesh.position;
+      statusEl.textContent = `Driving ${cars.activeCar.name} (${Math.round(cars.activeCar.speed * 3)} km/h)`;
     } else {
-      statusEl.textContent = 'Swipe screen to orbit • Joystick to walk';
+      const moved = player.update(dt, ix, iz, camOrbit.yaw);
+      const near = cars.findNearby(player.mesh.position);
+      carBtn.classList.toggle('hidden', !near);
+      if (near) carBtn.textContent = `ENTER ${near.name.toUpperCase()}`;
+      statusEl.textContent = moved
+        ? `Walking (${player.mesh.position.x.toFixed(1)}, ${player.mesh.position.z.toFixed(1)})`
+        : 'Swipe screen to orbit • Joystick to walk';
     }
 
     const horizDist = Math.cos(camOrbit.pitch) * camOrbit.dist;
     const vertDist = Math.sin(camOrbit.pitch) * camOrbit.dist;
-    const targetCamX = player.mesh.position.x + Math.sin(camOrbit.yaw) * horizDist;
-    const targetCamZ = player.mesh.position.z + Math.cos(camOrbit.yaw) * horizDist;
-    const targetCamY = player.mesh.position.y + vertDist;
+    const targetCamX = focusPos.x + Math.sin(camOrbit.yaw) * horizDist;
+    const targetCamZ = focusPos.z + Math.cos(camOrbit.yaw) * horizDist;
+    const targetCamY = focusPos.y + vertDist;
 
     camera.position.lerp(new THREE.Vector3(targetCamX, targetCamY, targetCamZ), 0.14);
-    camera.lookAt(player.mesh.position.x, 1.5, player.mesh.position.z);
+    camera.lookAt(focusPos.x, 1.5, focusPos.z);
 
     renderer.render(scene, camera);
   }
