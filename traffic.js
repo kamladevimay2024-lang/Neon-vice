@@ -1,5 +1,5 @@
-// traffic.js - Full replacement for Neon Vice Round 9 (Guaranteed Visible Traffic + Peds)
-// Exposes: window.NeonViceTraffic = { init(scene, THREE), update(dt, activeCar, resolveCollisions, onPlayerCarHit), list, peds }
+// traffic.js - Full replacement for Neon Vice Round 10
+// Adds: Articulated human NPC rigs (head, hair/visor, jacket torso, swinging arms & legs).
 
 window.NeonViceTraffic = (function () {
   const list = [];
@@ -9,6 +9,66 @@ window.NeonViceTraffic = (function () {
   function rand() {
     seed = (seed * 1664525 + 1013904223) >>> 0;
     return seed / 4294967296;
+  }
+
+  function createHumanRig(THREE, shirtColor, pantsColor, skinColor, accentColor) {
+    const root = new THREE.Group();
+
+    const skinMat = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.65 });
+    const shirtMat = new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.55 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: pantsColor, roughness: 0.8 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: 0x1b1924, roughness: 0.7 });
+    const accentMat = new THREE.MeshBasicMaterial({ color: accentColor });
+
+    // Pivot legs at hip height so stride swings cleanly
+    const leftLegPivot = new THREE.Group();
+    leftLegPivot.position.set(-0.14, 0.76, 0);
+    const lLeg = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.72, 0.22), pantsMat);
+    lLeg.position.y = -0.36;
+    leftLegPivot.add(lLeg);
+    root.add(leftLegPivot);
+
+    const rightLegPivot = new THREE.Group();
+    rightLegPivot.position.set(0.14, 0.76, 0);
+    const rLeg = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.72, 0.22), pantsMat);
+    rLeg.position.y = -0.36;
+    rightLegPivot.add(rLeg);
+    root.add(rightLegPivot);
+
+    // Torso
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.64, 0.3), shirtMat);
+    torso.position.y = 1.08;
+    root.add(torso);
+
+    // Shoulder/arm pivots
+    const leftArmPivot = new THREE.Group();
+    leftArmPivot.position.set(-0.37, 1.34, 0);
+    const lArm = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.56, 0.16), shirtMat);
+    lArm.position.y = -0.26;
+    leftArmPivot.add(lArm);
+    root.add(leftArmPivot);
+
+    const rightArmPivot = new THREE.Group();
+    rightArmPivot.position.set(0.37, 1.34, 0);
+    const rArm = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.56, 0.16), shirtMat);
+    rArm.position.y = -0.26;
+    rightArmPivot.add(rArm);
+    root.add(rightArmPivot);
+
+    // Head + hair + visor/glasses
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.36, 0.34), skinMat);
+    head.position.y = 1.58;
+    root.add(head);
+
+    const hair = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.14, 0.36), hairMat);
+    hair.position.set(0, 1.74, -0.02);
+    root.add(hair);
+
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.08, 0.07), accentMat);
+    visor.position.set(0, 1.6, 0.18);
+    root.add(visor);
+
+    return { root, leftLegPivot, rightLegPivot, leftArmPivot, rightArmPivot };
   }
 
   function buildTrafficCarMesh(THREE, color) {
@@ -28,7 +88,6 @@ window.NeonViceTraffic = (function () {
     cabin.position.set(0, 1.28, -0.15);
     carGroup.add(cabin);
 
-    // Neon roof strip so traffic pops against asphalt in day & night
     const roofStrip = new THREE.Mesh(
       new THREE.BoxGeometry(1.2, 0.08, 1.6),
       new THREE.MeshBasicMaterial({ color: 0xffffff })
@@ -73,7 +132,6 @@ window.NeonViceTraffic = (function () {
     const roadZCoords = [-300, -150, 0, 150, 300];
     const carColors = [0xff4d6d, 0x38bdf8, 0xfbbf24, 0x34d399, 0xc084fc, 0xf8fafc];
 
-    // Guaranteed visible starter-boulevard traffic so you see cars immediately
     const guaranteedSpawns = [
       { axis: 'NS', lane: 0, laneOffset: 4.2, z: -26, dir: 1, speed: 15, color: 0x38bdf8 },
       { axis: 'NS', lane: 0, laneOffset: -4.2, z: 48, dir: -1, speed: 14, color: 0xfbbf24 },
@@ -91,18 +149,9 @@ window.NeonViceTraffic = (function () {
         carGroup.rotation.y = sp.dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
       }
       group.add(carGroup);
-      list.push({
-        id: `ai_starter_${i}`,
-        axis: sp.axis,
-        dir: sp.dir,
-        mesh: carGroup,
-        speed: sp.speed,
-        radius: 2.1,
-        hitCooldown: 0
-      });
+      list.push({ id: `ai_starter_${i}`, axis: sp.axis, dir: sp.dir, mesh: carGroup, speed: sp.speed, radius: 2.1, hitCooldown: 0 });
     });
 
-    // Additional grid traffic
     for (let i = 0; i < 20; i++) {
       const axis = i % 2 === 0 ? 'NS' : 'EW';
       const dir = rand() > 0.5 ? 1 : -1;
@@ -126,24 +175,37 @@ window.NeonViceTraffic = (function () {
       }
     }
 
-    // Sidewalk pedestrians (including 4 near spawn boulevard)
-    const pedColors = [0xff2a85, 0x00f5d4, 0xffbe0b, 0x9b5de5, 0xf8fafc];
-    for (let p = 0; p < 32; p++) {
+    const shirtColors = [0xff2a85, 0x00f5d4, 0xffbe0b, 0x9b5de5, 0x38bdf8, 0xf8fafc];
+    const pantsColors = [0x1e293b, 0x334155, 0x0f172a, 0x3f3f46];
+    const skinColors = [0xf1c27d, 0xe0ac69, 0xc68642, 0x8d5524];
+
+    for (let p = 0; p < 28; p++) {
       const isStarter = p < 4;
       const roadX = isStarter ? 0 : roadXCoords[p % roadXCoords.length];
       const side = p % 2 === 0 ? -1 : 1;
-      const px = roadX + side * 10.6;
-      const pz = isStarter ? -12 + p * 9 : -340 + rand() * 680;
+      const px = roadX + side * 11.2;
+      const pz = isStarter ? -10 + p * 8 : -340 + rand() * 680;
       const dir = rand() > 0.5 ? 1 : -1;
 
-      const pedMesh = new THREE.Mesh(
-        new THREE.BoxGeometry(0.65, 1.75, 0.55),
-        new THREE.MeshStandardMaterial({ color: pedColors[p % pedColors.length], roughness: 0.65 })
+      const rig = createHumanRig(
+        THREE,
+        shirtColors[p % shirtColors.length],
+        pantsColors[p % pantsColors.length],
+        skinColors[p % skinColors.length],
+        shirtColors[(p + 2) % shirtColors.length]
       );
-      pedMesh.position.set(px, 0.87, pz);
-      group.add(pedMesh);
+      rig.root.position.set(px, 0.08, pz);
+      rig.root.rotation.y = dir > 0 ? 0 : Math.PI;
+      group.add(rig.root);
 
-      peds.push({ mesh: pedMesh, baseX: px, dir, speed: 2.4 + rand() * 1.6 });
+      peds.push({
+        rig,
+        mesh: rig.root,
+        baseX: px,
+        dir,
+        speed: 2.2 + rand() * 1.4,
+        phase: rand() * Math.PI * 2
+      });
     }
 
     scene.add(group);
@@ -165,9 +227,7 @@ window.NeonViceTraffic = (function () {
       if (ai.mesh.position.x > 210) ai.mesh.position.x = -410;
       if (ai.mesh.position.x < -410) ai.mesh.position.x = 210;
 
-      if (typeof resolveCollisions === 'function') {
-        resolveCollisions(ai.mesh.position, ai.radius);
-      }
+      if (typeof resolveCollisions === 'function') resolveCollisions(ai.mesh.position, ai.radius);
 
       if (activeCar && ai.hitCooldown <= 0) {
         const dx = activeCar.mesh.position.x - ai.mesh.position.x;
@@ -200,8 +260,8 @@ window.NeonViceTraffic = (function () {
 
     for (const ped of peds) {
       ped.mesh.position.z += ped.dir * ped.speed * dt;
-      if (ped.mesh.position.z > 380) ped.dir = -1;
-      if (ped.mesh.position.z < -380) ped.dir = 1;
+      if (ped.mesh.position.z > 380) { ped.dir = -1; ped.mesh.rotation.y = Math.PI; }
+      if (ped.mesh.position.z < -380) { ped.dir = 1; ped.mesh.rotation.y = 0; }
 
       if (activeCar) {
         const dx = ped.mesh.position.x - activeCar.mesh.position.x;
@@ -213,8 +273,16 @@ window.NeonViceTraffic = (function () {
           ped.mesh.position.x += (ped.baseX - ped.mesh.position.x) * Math.min(1, dt * 1.5);
         }
       }
+
+      // Human walking swing animation
+      ped.phase += dt * ped.speed * 3.6;
+      const swing = Math.sin(ped.phase) * 0.55;
+      ped.rig.leftLegPivot.rotation.x = swing;
+      ped.rig.rightLegPivot.rotation.x = -swing;
+      ped.rig.leftArmPivot.rotation.x = -swing * 0.75;
+      ped.rig.rightArmPivot.rotation.x = swing * 0.75;
     }
   }
 
-  return { init, update, list, peds };
+  return { init, update, list, peds, createHumanRig };
 })();
