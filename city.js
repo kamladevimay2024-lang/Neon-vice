@@ -1,5 +1,5 @@
-// city.js - Full replacement for Neon Vice Round 10
-// Fixes: Road intersection Z-fighting/overlap, exposes safe curb spawn for Rico.
+// city.js - Full replacement for Neon Vice Round 11
+// Adds: Marked parking lot near spawn (clears nearby building), keeps clean intersections.
 
 window.NeonViceCity = (function () {
   const colliders = [];
@@ -7,6 +7,7 @@ window.NeonViceCity = (function () {
   const bounds = { minX: -460, maxX: 460, minZ: -460, maxZ: 460 };
   const water = { x: 340, z: 0, w: 220, d: 880 };
   const npcCurbSpawn = { x: -11.5, z: 4.5 };
+  const parkingLot = { x: 24, z: 16, w: 34, d: 28 };
 
   let seed = 4219;
   function rand() {
@@ -53,7 +54,6 @@ window.NeonViceCity = (function () {
     const lineMat = new THREE.MeshBasicMaterial({ color: 0xffbe0b });
     const walkMat = new THREE.MeshStandardMaterial({ color: 0x2c3246, roughness: 0.82 });
 
-    // Build non-overlapping NS road segments between Z intersections
     const zBreaks = [-430, ...roadZCoords, 430];
     for (const rx of roadXCoords) {
       roads.push({ x: rx, z: 0, w: roadWidth, d: 860 });
@@ -61,10 +61,8 @@ window.NeonViceCity = (function () {
       for (let i = 0; i < zBreaks.length - 1; i++) {
         const z0 = zBreaks[i];
         const z1 = zBreaks[i + 1];
-        const isInterStart = roadZCoords.includes(z0);
-        const isInterEnd = roadZCoords.includes(z1);
-        const segStart = z0 + (isInterStart ? halfRoad : 0);
-        const segEnd = z1 - (isInterEnd ? halfRoad : 0);
+        const segStart = z0 + (roadZCoords.includes(z0) ? halfRoad : 0);
+        const segEnd = z1 - (roadZCoords.includes(z1) ? halfRoad : 0);
         const segLen = segEnd - segStart;
 
         if (segLen > 2) {
@@ -80,7 +78,6 @@ window.NeonViceCity = (function () {
             cityGroup.add(dash);
           }
 
-          // Sidewalks flanking NS segments (leave opening at X=0 curb around npcCurbSpawn)
           for (const side of [-1, 1]) {
             const sw = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.14, segLen), walkMat);
             sw.position.set(rx + side * (halfRoad + 1.7), 0.05, (segStart + segEnd) * 0.5);
@@ -90,7 +87,6 @@ window.NeonViceCity = (function () {
       }
     }
 
-    // Build non-overlapping EW road segments between X intersections
     const xBreaks = [-430, ...roadXCoords, 230];
     for (const rz of roadZCoords) {
       roads.push({ x: -100, z: rz, w: 660, d: roadWidth });
@@ -98,10 +94,8 @@ window.NeonViceCity = (function () {
       for (let i = 0; i < xBreaks.length - 1; i++) {
         const x0 = xBreaks[i];
         const x1 = xBreaks[i + 1];
-        const isInterStart = roadXCoords.includes(x0);
-        const isInterEnd = roadXCoords.includes(x1);
-        const segStart = x0 + (isInterStart ? halfRoad : 0);
-        const segEnd = x1 - (isInterEnd ? halfRoad : 0);
+        const segStart = x0 + (roadXCoords.includes(x0) ? halfRoad : 0);
+        const segEnd = x1 - (roadXCoords.includes(x1) ? halfRoad : 0);
         const segLen = segEnd - segStart;
 
         if (segLen > 2) {
@@ -120,7 +114,6 @@ window.NeonViceCity = (function () {
       }
     }
 
-    // Dedicated square intersection tiles (single flush layer, zero overlap)
     for (const rx of roadXCoords) {
       for (const rz of roadZCoords) {
         const tile = new THREE.Mesh(new THREE.PlaneGeometry(roadWidth, roadWidth), interMat);
@@ -130,7 +123,28 @@ window.NeonViceCity = (function () {
       }
     }
 
-    // Beach & East Coast Ocean
+    // Spawn Parking Lot pad + painted stall lines
+    const lotMat = new THREE.MeshStandardMaterial({ color: 0x252b3d, roughness: 0.9 });
+    const lotPad = new THREE.Mesh(new THREE.PlaneGeometry(parkingLot.w, parkingLot.d), lotMat);
+    lotPad.rotation.x = -Math.PI * 0.5;
+    lotPad.position.set(parkingLot.x, 0.02, parkingLot.z);
+    cityGroup.add(lotPad);
+
+    const lotBorderMat = new THREE.MeshBasicMaterial({ color: 0x00f5d4 });
+    const borderTop = new THREE.Mesh(new THREE.PlaneGeometry(parkingLot.w, 0.35), lotBorderMat);
+    borderTop.rotation.x = -Math.PI * 0.5;
+    borderTop.position.set(parkingLot.x, 0.035, parkingLot.z - parkingLot.d * 0.5);
+    cityGroup.add(borderTop);
+
+    const stallMat = new THREE.MeshBasicMaterial({ color: 0xffbe0b });
+    for (let i = -2; i <= 2; i++) {
+      const line = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 6.2), stallMat);
+      line.rotation.x = -Math.PI * 0.5;
+      line.position.set(parkingLot.x + i * 5.2, 0.035, parkingLot.z);
+      cityGroup.add(line);
+    }
+
+    // Beach & Ocean
     const sandMat = new THREE.MeshStandardMaterial({ color: 0xd9b88c, roughness: 0.95 });
     const beach = new THREE.Mesh(new THREE.PlaneGeometry(76, 880), sandMat);
     beach.rotation.x = -Math.PI * 0.5;
@@ -161,11 +175,7 @@ window.NeonViceCity = (function () {
       new THREE.MeshBasicMaterial({ color: 0xffbe0b }),
       new THREE.MeshBasicMaterial({ color: 0x9b5de5 })
     ];
-    const winMat = new THREE.MeshBasicMaterial({
-      color: 0xffe699,
-      transparent: true,
-      opacity: 0.42
-    });
+    const winMat = new THREE.MeshBasicMaterial({ color: 0xffe699, transparent: true, opacity: 0.42 });
 
     function addBuilding(x, z, w, h, d, idx) {
       const bMesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bldgMats[idx % bldgMats.length]);
@@ -173,10 +183,7 @@ window.NeonViceCity = (function () {
       cityGroup.add(bMesh);
       colliders.push({ x, z, halfW: w * 0.5, halfD: d * 0.5, w, d });
 
-      const trim = new THREE.Mesh(
-        new THREE.BoxGeometry(w + 0.5, 0.65, d + 0.5),
-        trimMats[idx % trimMats.length]
-      );
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.5, 0.65, d + 0.5), trimMats[idx % trimMats.length]);
       trim.position.set(x, h + 0.3, z);
       cityGroup.add(trim);
 
@@ -199,7 +206,14 @@ window.NeonViceCity = (function () {
           for (const oz of [-30, 30]) {
             const cx = bx + ox;
             const cz = bz + oz;
+
+            // Keep spawn boulevard clear
             if (Math.abs(cx) < 34 && cz > -30 && cz < 50) continue;
+
+            // Remove the building at (45, -45) / (45, 15) overlapping the parking lot
+            if (Math.abs(cx - parkingLot.x) < parkingLot.w * 0.68 && Math.abs(cz - parkingLot.z) < parkingLot.d * 0.72) {
+              continue;
+            }
 
             const w = 26 + rand() * 18;
             const d = 26 + rand() * 18;
@@ -211,6 +225,7 @@ window.NeonViceCity = (function () {
     }
 
     for (let z = -340; z <= 340; z += 110) {
+      if (Math.abs(z - parkingLot.z) < 40) continue;
       addBuilding(168, z + 38, 22, 24 + rand() * 20, 22, bIdx++);
     }
 
@@ -219,5 +234,5 @@ window.NeonViceCity = (function () {
     return cityGroup;
   }
 
-  return { init, colliders, bounds, roads, water, npcCurbSpawn };
+  return { init, colliders, bounds, roads, water, npcCurbSpawn, parkingLot };
 })();
