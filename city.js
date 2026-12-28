@@ -1,13 +1,18 @@
-// city.js - Full replacement for Neon Vice Round 11
-// Adds: Marked parking lot near spawn (clears nearby building), keeps clean intersections.
+// city.js - Full replacement for Neon Vice Round 12
+// Fixes: Parking lot & Rico positions off-road, adds Gun Shop + Police Station with cop lot.
 
 window.NeonViceCity = (function () {
   const colliders = [];
   const roads = [];
   const bounds = { minX: -460, maxX: 460, minZ: -460, maxZ: 460 };
   const water = { x: 340, z: 0, w: 220, d: 880 };
-  const npcCurbSpawn = { x: -11.5, z: 4.5 };
-  const parkingLot = { x: 24, z: 16, w: 34, d: 28 };
+
+  // Guaranteed off-road curb & lot coordinates
+  const npcCurbSpawn = { x: -11.5, z: 12 };
+  const parkingLot = { x: 29, z: 18, w: 32, d: 26 };
+  const gunShop = { x: -34, z: 42, w: 24, h: 10, d: 18 };
+  const policeStation = { x: -58, z: -72, w: 34, h: 16, d: 24 };
+  const policeLot = { x: -24, z: -72, w: 28, d: 24 };
 
   let seed = 4219;
   function rand() {
@@ -54,6 +59,7 @@ window.NeonViceCity = (function () {
     const lineMat = new THREE.MeshBasicMaterial({ color: 0xffbe0b });
     const walkMat = new THREE.MeshStandardMaterial({ color: 0x2c3246, roughness: 0.82 });
 
+    // Non-overlapping NS road segments
     const zBreaks = [-430, ...roadZCoords, 430];
     for (const rx of roadXCoords) {
       roads.push({ x: rx, z: 0, w: roadWidth, d: 860 });
@@ -87,6 +93,7 @@ window.NeonViceCity = (function () {
       }
     }
 
+    // Non-overlapping EW road segments
     const xBreaks = [-430, ...roadXCoords, 230];
     for (const rz of roadZCoords) {
       roads.push({ x: -100, z: rz, w: 660, d: roadWidth });
@@ -114,6 +121,7 @@ window.NeonViceCity = (function () {
       }
     }
 
+    // Square intersection tiles
     for (const rx of roadXCoords) {
       for (const rz of roadZCoords) {
         const tile = new THREE.Mesh(new THREE.PlaneGeometry(roadWidth, roadWidth), interMat);
@@ -123,26 +131,82 @@ window.NeonViceCity = (function () {
       }
     }
 
-    // Spawn Parking Lot pad + painted stall lines
+    // --- 1. Main Spawn Parking Lot (East side of X=0 boulevard, flush with curb) ---
     const lotMat = new THREE.MeshStandardMaterial({ color: 0x252b3d, roughness: 0.9 });
     const lotPad = new THREE.Mesh(new THREE.PlaneGeometry(parkingLot.w, parkingLot.d), lotMat);
     lotPad.rotation.x = -Math.PI * 0.5;
     lotPad.position.set(parkingLot.x, 0.02, parkingLot.z);
     cityGroup.add(lotPad);
 
-    const lotBorderMat = new THREE.MeshBasicMaterial({ color: 0x00f5d4 });
-    const borderTop = new THREE.Mesh(new THREE.PlaneGeometry(parkingLot.w, 0.35), lotBorderMat);
-    borderTop.rotation.x = -Math.PI * 0.5;
-    borderTop.position.set(parkingLot.x, 0.035, parkingLot.z - parkingLot.d * 0.5);
-    cityGroup.add(borderTop);
+    const lotTrimMat = new THREE.MeshBasicMaterial({ color: 0x00f5d4 });
+    const lotBorder = new THREE.Mesh(new THREE.PlaneGeometry(parkingLot.w, 0.35), lotTrimMat);
+    lotBorder.rotation.x = -Math.PI * 0.5;
+    lotBorder.position.set(parkingLot.x, 0.032, parkingLot.z + parkingLot.d * 0.5);
+    cityGroup.add(lotBorder);
 
     const stallMat = new THREE.MeshBasicMaterial({ color: 0xffbe0b });
     for (let i = -2; i <= 2; i++) {
       const line = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 6.2), stallMat);
       line.rotation.x = -Math.PI * 0.5;
-      line.position.set(parkingLot.x + i * 5.2, 0.035, parkingLot.z);
+      line.position.set(parkingLot.x + i * 5.2, 0.032, parkingLot.z);
       cityGroup.add(line);
     }
+
+    // --- 2. Gun Shop ("AMMU-NEON") ---
+    const gunBody = new THREE.Mesh(
+      new THREE.BoxGeometry(gunShop.w, gunShop.h, gunShop.d),
+      new THREE.MeshStandardMaterial({ color: 0x2d161b, roughness: 0.7, metalness: 0.25 })
+    );
+    gunBody.position.set(gunShop.x, gunShop.h * 0.5, gunShop.z);
+    cityGroup.add(gunBody);
+    colliders.push({ x: gunShop.x, z: gunShop.z, halfW: gunShop.w * 0.5, halfD: gunShop.d * 0.5, w: gunShop.w, d: gunShop.d });
+
+    const gunTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(gunShop.w + 0.5, 0.55, gunShop.d + 0.5),
+      new THREE.MeshBasicMaterial({ color: 0xff2a4b })
+    );
+    gunTrim.position.set(gunShop.x, gunShop.h + 0.25, gunShop.z);
+    cityGroup.add(gunTrim);
+
+    const gunFront = new THREE.Mesh(
+      new THREE.BoxGeometry(0.4, 3.6, gunShop.d * 0.65),
+      new THREE.MeshBasicMaterial({ color: 0xff5a5f, transparent: true, opacity: 0.75 })
+    );
+    gunFront.position.set(gunShop.x + gunShop.w * 0.5 + 0.12, 2.0, gunShop.z);
+    cityGroup.add(gunFront);
+
+    // --- 3. Police Station + Cop Parking Lot ---
+    const copLotPad = new THREE.Mesh(new THREE.PlaneGeometry(policeLot.w, policeLot.d), lotMat);
+    copLotPad.rotation.x = -Math.PI * 0.5;
+    copLotPad.position.set(policeLot.x, 0.02, policeLot.z);
+    cityGroup.add(copLotPad);
+
+    const copLineMat = new THREE.MeshBasicMaterial({ color: 0x3b82f6 });
+    for (let i = -1; i <= 1; i++) {
+      const line = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 6.4), copLineMat);
+      line.rotation.x = -Math.PI * 0.5;
+      line.position.set(policeLot.x + i * 6.5, 0.032, policeLot.z);
+      cityGroup.add(line);
+    }
+
+    const pdBody = new THREE.Mesh(
+      new THREE.BoxGeometry(policeStation.w, policeStation.h, policeStation.d),
+      new THREE.MeshStandardMaterial({ color: 0x16243d, roughness: 0.6, metalness: 0.35 })
+    );
+    pdBody.position.set(policeStation.x, policeStation.h * 0.5, policeStation.z);
+    cityGroup.add(pdBody);
+    colliders.push({
+      x: policeStation.x, z: policeStation.z,
+      halfW: policeStation.w * 0.5, halfD: policeStation.d * 0.5,
+      w: policeStation.w, d: policeStation.d
+    });
+
+    const pdRoof = new THREE.Mesh(
+      new THREE.BoxGeometry(policeStation.w + 0.6, 0.7, policeStation.d + 0.6),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+    );
+    pdRoof.position.set(policeStation.x, policeStation.h + 0.35, policeStation.z);
+    cityGroup.add(pdRoof);
 
     // Beach & Ocean
     const sandMat = new THREE.MeshStandardMaterial({ color: 0xd9b88c, roughness: 0.95 });
@@ -192,6 +256,10 @@ window.NeonViceCity = (function () {
       cityGroup.add(band);
     }
 
+    function overlapsZone(cx, cz, zone, pad) {
+      return Math.abs(cx - zone.x) < zone.w * 0.5 + pad && Math.abs(cz - zone.z) < zone.d * 0.5 + pad;
+    }
+
     const blockCentersX = [-375, -225, -75, 75];
     const blockCentersZ = [-375, -225, -75, 75, 225, 375];
     let bIdx = 0;
@@ -199,21 +267,19 @@ window.NeonViceCity = (function () {
     for (const bx of blockCentersX) {
       for (const bz of blockCentersZ) {
         const distCenter = Math.hypot(bx, bz);
-        const isDowntown = distCenter < 180;
-        const maxH = isDowntown ? 78 : distCenter < 300 ? 52 : 34;
+        const maxH = distCenter < 180 ? 78 : distCenter < 300 ? 52 : 34;
 
         for (const ox of [-30, 30]) {
           for (const oz of [-30, 30]) {
             const cx = bx + ox;
             const cz = bz + oz;
 
-            // Keep spawn boulevard clear
+            // Keep spawn boulevard, parking lot, gun shop, and police station clear
             if (Math.abs(cx) < 34 && cz > -30 && cz < 50) continue;
-
-            // Remove the building at (45, -45) / (45, 15) overlapping the parking lot
-            if (Math.abs(cx - parkingLot.x) < parkingLot.w * 0.68 && Math.abs(cz - parkingLot.z) < parkingLot.d * 0.72) {
-              continue;
-            }
+            if (overlapsZone(cx, cz, parkingLot, 24)) continue;
+            if (overlapsZone(cx, cz, gunShop, 24)) continue;
+            if (overlapsZone(cx, cz, policeStation, 26)) continue;
+            if (overlapsZone(cx, cz, policeLot, 24)) continue;
 
             const w = 26 + rand() * 18;
             const d = 26 + rand() * 18;
@@ -234,5 +300,5 @@ window.NeonViceCity = (function () {
     return cityGroup;
   }
 
-  return { init, colliders, bounds, roads, water, npcCurbSpawn, parkingLot };
+  return { init, colliders, bounds, roads, water, npcCurbSpawn, parkingLot, gunShop, policeStation, policeLot };
 })();
