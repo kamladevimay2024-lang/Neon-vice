@@ -1,5 +1,6 @@
-// main.js - Full replacement for Neon Vice Round 14
-// Supports walk-in Gun Shop interior counter interaction + roadside parking lot.
+// main.js - Full replacement for Neon Vice Round 15
+// Adds: Full weapon equip/switch, center crosshair aiming, FIRE button with tracer bolts,
+//       RELOAD button & ammo counter, impact hits on AI cars & NPCs.
 
 (function () {
   const statusEl = document.getElementById('status');
@@ -63,6 +64,17 @@
     ? window.NeonVicePlayer.init(scene, THREE)
     : scene.add(Object.assign(new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.7, 0.6), new THREE.MeshStandardMaterial({ color: 0x00f5d4 }))));
 
+  // Attach visible 3D weapon mesh to player's right arm
+  const handGun = new THREE.Mesh(
+    new THREE.BoxGeometry(0.12, 0.16, 0.55),
+    new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x00f5d4, emissiveIntensity: 0.4, metalness: 0.8 })
+  );
+  handGun.position.set(0, -0.46, 0.25);
+  handGun.visible = false;
+  if (player.userData && player.userData.rig && player.userData.rig.rightArmPivot) {
+    player.userData.rig.rightArmPivot.add(handGun);
+  }
+
   const npcGroup = new THREE.Group();
   if (window.NeonViceTraffic && typeof window.NeonViceTraffic.createHumanRig === 'function') {
     const ricoRig = window.NeonViceTraffic.createHumanRig(THREE, 0xffbe0b, 0x1e293b, 0xd99b66, 0x00f5d4);
@@ -90,8 +102,19 @@
   beaconPillar.position.y = 32.5; beaconGroup.add(beaconPillar);
   beaconGroup.visible = false; scene.add(beaconGroup);
 
+  // Active bullet tracer pool
+  const bullets = [];
+  const bulletGeo = new THREE.BoxGeometry(0.14, 0.14, 0.9);
+  const bulletMat = new THREE.MeshBasicMaterial({ color: 0xffe680 });
+
+  // State
   let activeCar = null, exitCooldown = 0, fullMapOpen = false, dialogueOpen = false, shopOpen = false;
-  let shopMode = null, playerVelY = 0, playerGrounded = true, weaponTier = 0;
+  let shopMode = null, playerVelY = 0, playerGrounded = true;
+  let weaponTier = 0;      // 0: None, 1: Pistol, 2: SMG
+  let equippedSlot = 0;    // 0: Fist, 1: Pistol, 2: SMG
+  let ammo = 0, maxAmmo = 0, reloadTimer = 0, fireCooldown = 0;
+  let firingHeld = false;
+
   let missionIndex = 0, pointIndex = 0, missionActive = false, missionTimer = STORY_MISSIONS[0].timeLimit;
   let cash = 2000, heat = 0, heatDecayTimer = 0, storyComplete = false;
   let timeOfDay = 15.5, timePaused = false, camYaw = 0, camPitch = 0.28, camDist = 7.5;
@@ -105,6 +128,13 @@
     #nv-hud-mission { color: #00f5d4; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #nv-hud-sub { display: flex; justify-content: space-between; color: #cbd5e1; margin-top: 2px; }
     #nv-clock-btn { all: unset; cursor: pointer; color: #ffe680; touch-action: manipulation; }
+    #nv-wep-pill { margin-top: 4px; padding: 3px 7px; border-radius: 6px; border: 1px solid #38bdf8; background: rgba(15,23,42,0.9); color: #38bdf8; font: bold 10px monospace; display: none; touch-action: manipulation; }
+    #nv-wep-pill.visible { display: inline-block; }
+    #nv-crosshair { position: fixed; left: 50%; top: 50%; width: 18px; height: 18px; transform: translate(-50%,-50%); pointer-events: none; z-index: 15; display: none; }
+    #nv-crosshair.visible { display: block; }
+    #nv-crosshair::before, #nv-crosshair::after { content: ''; position: absolute; background: rgba(0,245,212,0.9); }
+    #nv-crosshair::before { left: 8px; top: 0; width: 2px; height: 18px; }
+    #nv-crosshair::after { left: 0; top: 8px; width: 18px; height: 2px; }
     #nv-replay-inline { margin-top: 5px; padding: 4px 8px; border-radius: 6px; border: 1px solid #00f5d4; background: #10182b; color: #00f5d4; font: bold 10px monospace; display: none; }
     #nv-replay-inline.visible { display: inline-block; }
     #nv-talk-btn { position: fixed; left: 50%; bottom: 36px; transform: translateX(-50%); padding: 11px 18px; border-radius: 12px; border: 2px solid #ffbe0b; background: rgba(18,14,30,0.92); color: #ffe680; font: bold 12px sans-serif; z-index: 36; display: none; touch-action: manipulation; }
@@ -121,6 +151,11 @@
     #nv-jump-btn { bottom: 88px; border: 2px solid #00f5d4; background: rgba(10,24,34,0.88); color: #00f5d4; }
     #nv-sprint-btn { bottom: 134px; border: 2px solid #ffbe0b; background: rgba(30,22,10,0.88); color: #ffbe0b; }
     #nv-sprint-btn.active { background: #ffbe0b; color: #120c20; }
+    #nv-fire-btn { position: fixed; right: 92px; bottom: 88px; padding: 12px 15px; border-radius: 11px; border: 2px solid #ff2a4b; background: rgba(45,10,18,0.9); color: #ff2a4b; font: bold 12px sans-serif; z-index: 20; touch-action: none; display: none; }
+    #nv-fire-btn.visible { display: block; }
+    #nv-fire-btn.active { background: #ff2a4b; color: #fff; }
+    #nv-reload-btn { position: fixed; right: 92px; bottom: 136px; padding: 9px 12px; border-radius: 10px; border: 2px solid #38bdf8; background: rgba(10,22,38,0.88); color: #38bdf8; font: bold 11px sans-serif; z-index: 20; touch-action: manipulation; display: none; }
+    #nv-reload-btn.visible { display: block; }
     #nv-car-btn { position: fixed; right: 18px; bottom: 32px; padding: 12px 16px; border-radius: 12px; border: 2px solid #ff2a85; background: rgba(18,12,32,0.88); color: #fff; font: bold 12px sans-serif; z-index: 20; touch-action: manipulation; display: none; }
     #nv-car-btn.visible { display: block; }
     #nv-brake-btn { position: fixed; right: 18px; bottom: 86px; padding: 11px 16px; border-radius: 12px; border: 2px solid #ffbe0b; background: rgba(30,18,10,0.85); color: #ffbe0b; font: bold 12px sans-serif; z-index: 20; touch-action: none; display: none; }
@@ -138,10 +173,11 @@
   document.head.appendChild(uiStyle);
 
   const hud = document.createElement('div'); hud.id = 'nv-hud';
-  hud.innerHTML = `<div id="nv-hud-top"><button id="nv-clock-btn">15:30 DAY</button><span id="nv-hud-heat">○○○</span></div><div id="nv-hud-mission">Free Roam</div><div id="nv-hud-sub"><span id="nv-hud-timer">IDLE</span><span id="nv-hud-cash">$2,000</span></div><button id="nv-replay-inline">REPLAY</button>`;
+  hud.innerHTML = `<div id="nv-hud-top"><button id="nv-clock-btn">15:30 DAY</button><span id="nv-hud-heat">○○○</span></div><div id="nv-hud-mission">Free Roam</div><div id="nv-hud-sub"><span id="nv-hud-timer">IDLE</span><span id="nv-hud-cash">$2,000</span></div><button id="nv-wep-pill">FIST</button><button id="nv-replay-inline">REPLAY</button>`;
   document.body.appendChild(hud);
-  const clockBtn = document.getElementById('nv-clock-btn'), hudHeatEl = document.getElementById('nv-hud-heat'), hudMissionEl = document.getElementById('nv-hud-mission'), hudTimerEl = document.getElementById('nv-hud-timer'), hudCashEl = document.getElementById('nv-hud-cash'), replayInlineBtn = document.getElementById('nv-replay-inline');
+  const clockBtn = document.getElementById('nv-clock-btn'), hudHeatEl = document.getElementById('nv-hud-heat'), hudMissionEl = document.getElementById('nv-hud-mission'), hudTimerEl = document.getElementById('nv-hud-timer'), hudCashEl = document.getElementById('nv-hud-cash'), wepPill = document.getElementById('nv-wep-pill'), replayInlineBtn = document.getElementById('nv-replay-inline');
 
+  const crosshair = document.createElement('div'); crosshair.id = 'nv-crosshair'; document.body.appendChild(crosshair);
   const talkBtn = document.createElement('button'); talkBtn.id = 'nv-talk-btn'; talkBtn.textContent = 'TALK TO RICO'; document.body.appendChild(talkBtn);
 
   const dialogueBox = document.createElement('div'); dialogueBox.className = 'nv-modal';
@@ -152,12 +188,62 @@
   shopBox.innerHTML = `<div id="nv-s-title" style="font-weight:bold;color:#ffbe0b;margin-bottom:6px;"></div><div id="nv-s-desc" style="margin-bottom:10px;"></div><div class="nv-modal-btns"><button id="nv-s-close" class="nv-btn-ghost">LEAVE</button><button id="nv-s-action" class="nv-btn-primary">BUY</button></div>`;
   document.body.appendChild(shopBox);
 
+  function equipWeapon(slot) {
+    equippedSlot = slot;
+    if (slot === 1) { maxAmmo = 12; ammo = 12; handGun.visible = true; handGun.scale.set(1, 1, 1); handGun.material.color.setHex(0x38bdf8); }
+    else if (slot === 2) { maxAmmo = 24; ammo = 24; handGun.visible = true; handGun.scale.set(1.25, 1.15, 1.45); handGun.material.color.setHex(0xff2a4b); }
+    else { maxAmmo = 0; ammo = 0; handGun.visible = false; }
+    reloadTimer = 0;
+    syncHUD();
+  }
+
+  function startReload() {
+    if (equippedSlot === 0 || reloadTimer > 0 || ammo >= maxAmmo) return;
+    reloadTimer = equippedSlot === 1 ? 1.1 : 1.4;
+    syncHUD();
+  }
+
+  function fireWeapon() {
+    if (activeCar || dialogueOpen || shopOpen || equippedSlot === 0 || reloadTimer > 0 || fireCooldown > 0) return;
+    if (ammo <= 0) { startReload(); return; }
+    ammo -= 1;
+    fireCooldown = equippedSlot === 1 ? 0.28 : 0.12;
+
+    // Face character toward camera aim direction
+    const aimDir = new THREE.Vector3(-Math.sin(camYaw), -Math.sin(camPitch) * 0.35, -Math.cos(camYaw)).normalize();
+    player.rotation.y = Math.atan2(aimDir.x, aimDir.z);
+
+    const mesh = new THREE.Mesh(bulletGeo, bulletMat);
+    const origin = new THREE.Vector3(player.position.x, player.position.y + 1.35, player.position.z).addScaledVector(aimDir, 0.9);
+    mesh.position.copy(origin);
+    mesh.rotation.y = Math.atan2(aimDir.x, aimDir.z);
+    scene.add(mesh);
+
+    bullets.push({ mesh, vel: aimDir.clone().multiplyScalar(82), life: 1.2 });
+    if (ammo === 0) startReload();
+    syncHUD();
+  }
+
+  wepPill.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (weaponTier === 0) return;
+    const next = (equippedSlot + 1) % (weaponTier + 1);
+    equipWeapon(next);
+  });
+
   function getActiveMission() { return STORY_MISSIONS[missionIndex] || null; }
   function getCurrentTarget() { const m = getActiveMission(); return (!m || !missionActive || storyComplete) ? null : (m.points[pointIndex] || null); }
 
   function syncHUD() {
     hudHeatEl.textContent = `${'★'.repeat(heat)}${'○'.repeat(Math.max(0, 3 - heat))}`;
     hudCashEl.textContent = `$${cash.toLocaleString()}`;
+    if (weaponTier > 0) {
+      wepPill.classList.add('visible');
+      if (equippedSlot === 0) wepPill.textContent = 'EQUIPPED: FIST (tap to switch)';
+      else if (reloadTimer > 0) wepPill.textContent = `${equippedSlot === 1 ? 'PISTOL' : 'SMG'} RELOADING...`;
+      else wepPill.textContent = `${equippedSlot === 1 ? 'PISTOL' : 'SMG'} ${ammo}/${maxAmmo}`;
+    } else wepPill.classList.remove('visible');
+
     if (storyComplete) { hudMissionEl.textContent = 'Story Complete'; hudTimerEl.textContent = 'DONE'; replayInlineBtn.classList.add('visible'); }
     else if (!missionActive) { hudMissionEl.textContent = `Rico: ${getActiveMission().title}`; hudTimerEl.textContent = 'IDLE'; replayInlineBtn.classList.remove('visible'); }
     else { const m = getActiveMission(), step = m.points.length > 1 ? ` (${pointIndex + 1}/${m.points.length})` : ''; hudMissionEl.textContent = `${m.title}${step}`; hudTimerEl.textContent = `${Math.max(0, Math.ceil(missionTimer))}s`; replayInlineBtn.classList.remove('visible'); }
@@ -188,16 +274,9 @@
     shopMode = mode; shopOpen = true; resetJoystick();
     if (mode === 'gun') {
       document.getElementById('nv-s-title').textContent = 'GUN SHOP COUNTER';
-      if (weaponTier === 0) {
-        document.getElementById('nv-s-desc').textContent = 'Neon Pistol — $800. Clean sidearm for street runs.';
-        document.getElementById('nv-s-action').textContent = 'BUY PISTOL ($800)';
-      } else if (weaponTier === 1) {
-        document.getElementById('nv-s-desc').textContent = 'Pulse SMG — $1,500. High-rate upgrade.';
-        document.getElementById('nv-s-action').textContent = 'BUY SMG ($1,500)';
-      } else {
-        document.getElementById('nv-s-desc').textContent = 'Full Armory Unlocked (Neon Pistol + Pulse SMG).';
-        document.getElementById('nv-s-action').textContent = 'EQUIPPED';
-      }
+      if (weaponTier === 0) { document.getElementById('nv-s-desc').textContent = 'Neon Pistol — $800. Auto-equips when bought.'; document.getElementById('nv-s-action').textContent = 'BUY PISTOL ($800)'; }
+      else if (weaponTier === 1) { document.getElementById('nv-s-desc').textContent = 'Pulse SMG — $1,500. High fire rate upgrade.'; document.getElementById('nv-s-action').textContent = 'BUY SMG ($1,500)'; }
+      else { document.getElementById('nv-s-desc').textContent = 'Full Armory Unlocked (Tap weapon badge to switch).'; document.getElementById('nv-s-action').textContent = 'OK'; }
     } else {
       document.getElementById('nv-s-title').textContent = 'NVPD STATION';
       document.getElementById('nv-s-desc').textContent = heat > 0 ? `Pay $500 fine to clear Heat (${heat}★).` : 'No active warrant. Cop cars are parked outside.';
@@ -209,8 +288,8 @@
   document.getElementById('nv-s-close').addEventListener('click', closeShop);
   document.getElementById('nv-s-action').addEventListener('click', () => {
     if (shopMode === 'gun') {
-      if (weaponTier === 0 && cash >= 800) { cash -= 800; weaponTier = 1; syncHUD(); }
-      else if (weaponTier === 1 && cash >= 1500) { cash -= 1500; weaponTier = 2; syncHUD(); }
+      if (weaponTier === 0 && cash >= 800) { cash -= 800; weaponTier = 1; equipWeapon(1); }
+      else if (weaponTier === 1 && cash >= 1500) { cash -= 1500; weaponTier = 2; equipWeapon(2); }
     } else if (shopMode === 'pd' && heat > 0 && cash >= 500) { cash -= 500; heat = 0; syncHUD(); }
     closeShop();
   });
@@ -219,9 +298,7 @@
     e.preventDefault();
     const dCounter = Math.hypot(player.position.x - gunShop.counterX, player.position.z - gunShop.counterZ);
     const dPd = Math.hypot(player.position.x - policeStation.doorX, player.position.z - policeStation.doorZ);
-    if (dCounter <= 4.5) openShop('gun');
-    else if (dPd <= 5.5) openShop('pd');
-    else openDialogue();
+    if (dCounter <= 4.5) openShop('gun'); else if (dPd <= 5.5) openShop('pd'); else openDialogue();
   });
 
   replayInlineBtn.addEventListener('click', () => { missionIndex = 0; pointIndex = 0; missionActive = false; missionTimer = STORY_MISSIONS[0].timeLimit; cash = 2000; heat = 0; storyComplete = false; syncHUD(); });
@@ -229,16 +306,15 @@
   let cycleMode = 0;
   clockBtn.addEventListener('click', (e) => {
     e.stopPropagation(); cycleMode = (cycleMode + 1) % 4;
-    if (cycleMode === 1) { timeOfDay = 12.5; timePaused = true; }
-    else if (cycleMode === 2) { timeOfDay = 18.5; timePaused = true; }
-    else if (cycleMode === 3) { timeOfDay = 0.5; timePaused = true; }
-    else timePaused = false;
+    if (cycleMode === 1) { timeOfDay = 12.5; timePaused = true; } else if (cycleMode === 2) { timeOfDay = 18.5; timePaused = true; } else if (cycleMode === 3) { timeOfDay = 0.5; timePaused = true; } else timePaused = false;
   });
 
   const joyBase = document.createElement('div'); joyBase.id = 'nv-joy-base';
   const joyKnob = document.createElement('div'); joyKnob.id = 'nv-joy-knob'; joyBase.appendChild(joyKnob); document.body.appendChild(joyBase);
   const jumpBtn = document.createElement('button'); jumpBtn.id = 'nv-jump-btn'; jumpBtn.className = 'nv-foot-btn'; jumpBtn.textContent = 'JUMP'; document.body.appendChild(jumpBtn);
   const sprintBtn = document.createElement('button'); sprintBtn.id = 'nv-sprint-btn'; sprintBtn.className = 'nv-foot-btn'; sprintBtn.textContent = 'SPRINT'; document.body.appendChild(sprintBtn);
+  const fireBtn = document.createElement('button'); fireBtn.id = 'nv-fire-btn'; fireBtn.textContent = 'FIRE'; document.body.appendChild(fireBtn);
+  const reloadBtn = document.createElement('button'); reloadBtn.id = 'nv-reload-btn'; reloadBtn.textContent = 'RELOAD'; document.body.appendChild(reloadBtn);
   const carBtn = document.createElement('button'); carBtn.id = 'nv-car-btn'; carBtn.textContent = 'ENTER'; document.body.appendChild(carBtn);
   const brakeBtn = document.createElement('button'); brakeBtn.id = 'nv-brake-btn'; brakeBtn.textContent = 'BRAKE'; document.body.appendChild(brakeBtn);
   const speedoEl = document.createElement('div'); speedoEl.id = 'nv-speedo'; speedoEl.textContent = '0 KM/H'; document.body.appendChild(speedoEl);
@@ -252,7 +328,7 @@
   fullMapOverlay.appendChild(fullMapCanvas); fullMapOverlay.appendChild(fullMapLegend); fullMapOverlay.appendChild(fullMapClose); document.body.appendChild(fullMapOverlay);
   const fctx = fullMapCanvas.getContext('2d');
 
-  function openFullMap() { fullMapOpen = true; fullMapOverlay.classList.add('open'); resetJoystick(); setBrake(false); setSprint(false); drawFullMap(); }
+  function openFullMap() { fullMapOpen = true; fullMapOverlay.classList.add('open'); resetJoystick(); setBrake(false); setSprint(false); firingHeld = false; drawFullMap(); }
   function closeFullMap() { fullMapOpen = false; fullMapOverlay.classList.remove('open'); }
   minimap.addEventListener('click', (e) => { e.stopPropagation(); openFullMap(); });
   minimap.addEventListener('touchend', (e) => { e.preventDefault(); e.stopPropagation(); openFullMap(); }, { passive: false });
@@ -260,15 +336,17 @@
   fullMapOverlay.addEventListener('click', (e) => { if (e.target === fullMapOverlay) closeFullMap(); });
 
   function triggerJump() { if (!activeCar && !dialogueOpen && !shopOpen && playerGrounded) { playerVelY = 9.2; playerGrounded = false; } }
-  jumpBtn.addEventListener('touchstart', (e) => { e.preventDefault(); triggerJump(); }, { passive: false });
-  jumpBtn.addEventListener('mousedown', triggerJump);
+  jumpBtn.addEventListener('touchstart', (e) => { e.preventDefault(); triggerJump(); }, { passive: false }); jumpBtn.addEventListener('mousedown', triggerJump);
   function setSprint(s) { input.sprint = s; sprintBtn.classList.toggle('active', s); }
-  sprintBtn.addEventListener('touchstart', (e) => { e.preventDefault(); setSprint(true); }, { passive: false });
-  sprintBtn.addEventListener('touchend', () => setSprint(false)); sprintBtn.addEventListener('touchcancel', () => setSprint(false)); sprintBtn.addEventListener('mousedown', () => setSprint(true));
+  sprintBtn.addEventListener('touchstart', (e) => { e.preventDefault(); setSprint(true); }, { passive: false }); sprintBtn.addEventListener('touchend', () => setSprint(false)); sprintBtn.addEventListener('touchcancel', () => setSprint(false)); sprintBtn.addEventListener('mousedown', () => setSprint(true));
   function setBrake(b) { input.brake = b; brakeBtn.classList.toggle('active', b); }
-  brakeBtn.addEventListener('touchstart', (e) => { e.preventDefault(); setBrake(true); }, { passive: false });
-  brakeBtn.addEventListener('touchend', () => setBrake(false)); brakeBtn.addEventListener('touchcancel', () => setBrake(false)); brakeBtn.addEventListener('mousedown', () => setBrake(true));
-  window.addEventListener('mouseup', () => { setBrake(false); setSprint(false); });
+  brakeBtn.addEventListener('touchstart', (e) => { e.preventDefault(); setBrake(true); }, { passive: false }); brakeBtn.addEventListener('touchend', () => setBrake(false)); brakeBtn.addEventListener('touchcancel', () => setBrake(false)); brakeBtn.addEventListener('mousedown', () => setBrake(true));
+  fireBtn.addEventListener('touchstart', (e) => { e.preventDefault(); firingHeld = true; fireBtn.classList.add('active'); fireWeapon(); }, { passive: false });
+  fireBtn.addEventListener('touchend', () => { firingHeld = false; fireBtn.classList.remove('active'); });
+  fireBtn.addEventListener('touchcancel', () => { firingHeld = false; fireBtn.classList.remove('active'); });
+  fireBtn.addEventListener('mousedown', () => { firingHeld = true; fireBtn.classList.add('active'); fireWeapon(); });
+  reloadBtn.addEventListener('click', (e) => { e.preventDefault(); startReload(); });
+  window.addEventListener('mouseup', () => { setBrake(false); setSprint(false); firingHeld = false; fireBtn.classList.remove('active'); });
 
   let joyTouchId = null; const maxJoyRadius = 40;
   function resetJoystick() { joyTouchId = null; input.moveX = 0; input.moveY = 0; joyKnob.style.transform = 'translate(0px,0px)'; }
@@ -303,7 +381,7 @@
       player.visible = true; activeCar = null; exitCooldown = 0.45; setBrake(false); resetJoystick();
     } else {
       const { car, dist } = findNearestCar();
-      if (car && dist <= enterRadius) { activeCar = car; player.visible = false; exitCooldown = 0.45; resetJoystick(); }
+      if (car && dist <= enterRadius) { activeCar = car; player.visible = false; exitCooldown = 0.45; firingHeld = false; resetJoystick(); }
     }
   }
   carBtn.addEventListener('click', (e) => { e.preventDefault(); toggleCar(); });
@@ -317,6 +395,7 @@
       else if (!activeCar && Math.hypot(player.position.x - npcPos.x, player.position.z - npcPos.z) <= talkRadius && !dialogueOpen) openDialogue();
       else toggleCar();
     }
+    if (e.code === 'KeyR') startReload();
     if (e.code === 'KeyM') (fullMapOpen ? closeFullMap() : openFullMap());
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') setSprint(true);
     if (e.code === 'Space') { if (activeCar) setBrake(true); else triggerJump(); }
@@ -329,6 +408,37 @@
     if (keys['KeyW'] || keys['ArrowUp']) my = 1; if (keys['KeyS'] || keys['ArrowDown']) my = -1;
     if (keys['KeyA'] || keys['ArrowLeft']) mx = -1; if (keys['KeyD'] || keys['ArrowRight']) mx = 1;
     return { moveX: mx, moveY: my, brake: input.brake, sprint: input.sprint };
+  }
+
+  function updateBullets(dt) {
+    for (let i = bullets.length - 1; i >= 0; i--) {
+      const b = bullets[i];
+      b.life -= dt;
+      b.mesh.position.addScaledVector(b.vel, dt);
+
+      let remove = b.life <= 0;
+      if (!remove && resolveCircleCollisions({ x: b.mesh.position.x, z: b.mesh.position.z }, 0.25)) remove = true;
+
+      if (!remove && trafficReady) {
+        for (const ai of window.NeonViceTraffic.list) {
+          if (Math.hypot(b.mesh.position.x - ai.mesh.position.x, b.mesh.position.z - ai.mesh.position.z) < 2.2) {
+            ai.speed = Math.max(2, ai.speed * 0.5);
+            heat = Math.min(3, heat + 1); heatDecayTimer = 0; syncHUD();
+            remove = true; break;
+          }
+        }
+      }
+      if (!remove && trafficReady) {
+        for (const ped of window.NeonViceTraffic.peds) {
+          if (Math.hypot(b.mesh.position.x - ped.mesh.position.x, b.mesh.position.z - ped.mesh.position.z) < 0.9) {
+            ped.mesh.position.x += b.vel.x * 0.04; ped.mesh.position.z += b.vel.z * 0.04;
+            heat = Math.min(3, heat + 1); heatDecayTimer = 0; syncHUD();
+            remove = true; break;
+          }
+        }
+      }
+      if (remove) { scene.remove(b.mesh); bullets.splice(i, 1); }
+    }
   }
 
   function updateMission(dt) {
@@ -403,14 +513,19 @@
     requestAnimationFrame(animate);
     const dt = Math.min(clock.getDelta(), 0.05);
     if (exitCooldown > 0) exitCooldown -= dt;
+    if (fireCooldown > 0) fireCooldown -= dt;
+    if (reloadTimer > 0) { reloadTimer -= dt; if (reloadTimer <= 0) { ammo = maxAmmo; reloadTimer = 0; syncHUD(); } }
+    if (firingHeld) fireWeapon();
+
     npcMarker.position.y = 2.45 + Math.sin(clock.elapsedTime * 3.5) * 0.18; npcMarker.rotation.y += dt * 1.8;
     if (heat > 0) { heatDecayTimer += dt; if (heatDecayTimer > 14) { heat -= 1; heatDecayTimer = 0; syncHUD(); } }
 
-    updateDayNight(dt); updateMission(dt);
+    updateDayNight(dt); updateMission(dt); updateBullets(dt);
     const currentInput = readCombinedInput();
 
     if (activeCar) {
       talkBtn.classList.remove('visible'); jumpBtn.classList.remove('visible'); sprintBtn.classList.remove('visible');
+      fireBtn.classList.remove('visible'); reloadBtn.classList.remove('visible'); crosshair.classList.remove('visible');
       if (carsReady) window.NeonViceCars.update(dt, currentInput, activeCar, resolveCircleCollisions);
       if (trafficReady) window.NeonViceTraffic.update(dt, activeCar, resolveCircleCollisions, () => { heat = Math.min(3, heat + 1); heatDecayTimer = 0; syncHUD(); });
       player.position.copy(activeCar.mesh.position);
@@ -459,7 +574,16 @@
       jumpBtn.classList.add('visible');
       sprintBtn.classList.add('visible');
 
-      // Pull camera closer when inside the Gun Shop so the roof never blocks your view
+      if (equippedSlot > 0) {
+        fireBtn.classList.add('visible');
+        reloadBtn.classList.add('visible');
+        crosshair.classList.add('visible');
+      } else {
+        fireBtn.classList.remove('visible');
+        reloadBtn.classList.remove('visible');
+        crosshair.classList.remove('visible');
+      }
+
       const insideGunShop = Math.abs(player.position.x - gunShop.x) < 10.5 && Math.abs(player.position.z - gunShop.z) < 8.5;
       const activeCamDist = insideGunShop ? 4.4 : camDist;
       const activeCamPitch = insideGunShop ? Math.min(camPitch, 0.22) : camPitch;
