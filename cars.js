@@ -1,7 +1,7 @@
 window.createCars = function (scene) {
   const specs = [
-    { name: 'Vice Coupe', color: 0xff4da6, x: 10, z: 4, maxSpeed: 24 },
-    { name: 'Ocean Cruiser', color: 0x22e5ff, x: -14, z: -12, maxSpeed: 20 }
+    { name: 'Vice Coupe', color: 0xff4da6, x: 0, z: 2, maxSpeed: 24 },
+    { name: 'Ocean Cruiser', color: 0x22e5ff, x: -12, z: -10, maxSpeed: 20 }
   ];
 
   const cars = specs.map((spec) => {
