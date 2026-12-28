@@ -1,6 +1,6 @@
-// main.js - Full replacement for Neon Vice Round 3
-// Features: City + Player + Cars wired cleanly, single joystick walk/drive,
-//           swipe-to-orbit camera, 0.45s enter/exit cooldown, #status check.
+// main.js - Full replacement for Neon Vice Round 4
+// Adds: Building collisions, top-right Radar Minimap, KM/H Speedometer,
+//       and BRAKE/DRIFT button when driving.
 
 (function () {
   const statusEl = document.getElementById('status');
@@ -42,11 +42,47 @@
   scene.add(dirLight);
 
   // --- Load City ---
+  let cityColliders = [];
+  let cityBounds = { minX: -145, maxX: 145, minZ: -145, maxZ: 145 };
   if (window.NeonViceCity && typeof window.NeonViceCity.init === 'function') {
     window.NeonViceCity.init(scene, THREE);
+    cityColliders = window.NeonViceCity.colliders || [];
+    cityBounds = window.NeonViceCity.bounds || cityBounds;
   } else {
     const grid = new THREE.GridHelper(200, 50, 0x00f5d4, 0x2a2f4f);
     scene.add(grid);
+  }
+
+  // Circle vs AABB collision push-out + world bounds
+  function resolveCircleCollisions(pos, radius) {
+    let hit = false;
+
+    if (pos.x < cityBounds.minX + radius) { pos.x = cityBounds.minX + radius; hit = true; }
+    if (pos.x > cityBounds.maxX - radius) { pos.x = cityBounds.maxX - radius; hit = true; }
+    if (pos.z < cityBounds.minZ + radius) { pos.z = cityBounds.minZ + radius; hit = true; }
+    if (pos.z > cityBounds.maxZ - radius) { pos.z = cityBounds.maxZ - radius; hit = true; }
+
+    for (const c of cityColliders) {
+      const closestX = Math.max(c.x - c.halfW, Math.min(pos.x, c.x + c.halfW));
+      const closestZ = Math.max(c.z - c.halfD, Math.min(pos.z, c.z + c.halfD));
+      const dx = pos.x - closestX;
+      const dz = pos.z - closestZ;
+      const distSq = dx * dx + dz * dz;
+
+      if (distSq < radius * radius) {
+        hit = true;
+        const dist = Math.sqrt(distSq);
+        if (dist > 0.0001) {
+          const push = radius - dist;
+          pos.x += (dx / dist) * push;
+          pos.z += (dz / dist) * push;
+        } else {
+          // Center inside box fallback
+          pos.x += radius;
+        }
+      }
+    }
+    return hit;
   }
 
   // --- Load Player ---
@@ -67,7 +103,7 @@
   if (window.NeonViceCars && typeof window.NeonViceCars.init === 'function') {
     window.NeonViceCars.init(scene, THREE);
     carsReady = true;
-    setStatus('Loaded: Vice Coupe ahead. Walk close & tap Enter.');
+    setStatus('Round 4 Ready: Collisions + Minimap + Brake.');
   } else {
     setStatus('WARNING: cars.js not loaded or missing init().');
   }
@@ -78,15 +114,13 @@
   const enterRadius = 4.8;
   const walkSpeed = 9.0;
 
-  // Camera orbit state
   let camYaw = 0;
   let camPitch = 0.28;
   let camDist = 7.5;
 
-  // Shared joystick input
-  const input = { moveX: 0, moveY: 0 };
+  const input = { moveX: 0, moveY: 0, brake: false };
 
-  // --- UI: Single Virtual Joystick + Enter/Exit Button ---
+  // --- UI Styles ---
   const uiStyle = document.createElement('style');
   uiStyle.textContent = `
     #nv-joy-base {
@@ -116,25 +150,68 @@
     }
     #nv-car-btn {
       position: fixed;
-      right: 22px;
+      right: 20px;
       bottom: 34px;
-      padding: 14px 22px;
+      padding: 14px 20px;
       border-radius: 12px;
       border: 2px solid #ff2a85;
-      background: rgba(18, 12, 32, 0.85);
+      background: rgba(18, 12, 32, 0.88);
       color: #ffffff;
-      font: bold 15px sans-serif;
+      font: bold 14px sans-serif;
       letter-spacing: 0.5px;
       z-index: 20;
       touch-action: manipulation;
       display: none;
     }
-    #nv-car-btn.visible {
-      display: block;
+    #nv-car-btn.visible { display: block; }
+    #nv-brake-btn {
+      position: fixed;
+      right: 20px;
+      bottom: 92px;
+      padding: 12px 18px;
+      border-radius: 12px;
+      border: 2px solid #ffbe0b;
+      background: rgba(30, 18, 10, 0.85);
+      color: #ffbe0b;
+      font: bold 13px sans-serif;
+      z-index: 20;
+      touch-action: none;
+      display: none;
+    }
+    #nv-brake-btn.visible { display: block; }
+    #nv-brake-btn.active { background: #ffbe0b; color: #120c20; }
+    #nv-speedo {
+      position: fixed;
+      right: 22px;
+      bottom: 148px;
+      color: #00f5d4;
+      font: bold 16px monospace;
+      background: rgba(10, 14, 26, 0.72);
+      border: 1px solid rgba(0, 245, 212, 0.45);
+      padding: 5px 10px;
+      border-radius: 8px;
+      z-index: 20;
+      pointer-events: none;
+      display: none;
+    }
+    #nv-speedo.visible { display: block; }
+    #nv-minimap {
+      position: fixed;
+      top: 12px;
+      right: 12px;
+      width: 112px;
+      height: 112px;
+      border-radius: 50%;
+      border: 2px solid rgba(0, 245, 212, 0.75);
+      background: rgba(11, 14, 26, 0.85);
+      z-index: 25;
+      pointer-events: none;
+      box-shadow: 0 0 12px rgba(0, 245, 212, 0.25);
     }
   `;
   document.head.appendChild(uiStyle);
 
+  // Joystick
   const joyBase = document.createElement('div');
   joyBase.id = 'nv-joy-base';
   const joyKnob = document.createElement('div');
@@ -142,10 +219,42 @@
   joyBase.appendChild(joyKnob);
   document.body.appendChild(joyBase);
 
+  // Enter/Exit Button
   const carBtn = document.createElement('button');
   carBtn.id = 'nv-car-btn';
   carBtn.textContent = 'ENTER';
   document.body.appendChild(carBtn);
+
+  // Brake / Drift Button
+  const brakeBtn = document.createElement('button');
+  brakeBtn.id = 'nv-brake-btn';
+  brakeBtn.textContent = 'BRAKE / DRIFT';
+  document.body.appendChild(brakeBtn);
+
+  // Speedometer
+  const speedoEl = document.createElement('div');
+  speedoEl.id = 'nv-speedo';
+  speedoEl.textContent = '0 KM/H';
+  document.body.appendChild(speedoEl);
+
+  // Radar Minimap
+  const minimap = document.createElement('canvas');
+  minimap.id = 'nv-minimap';
+  minimap.width = 112;
+  minimap.height = 112;
+  document.body.appendChild(minimap);
+  const mctx = minimap.getContext('2d');
+
+  // Brake button touch/mouse events
+  function setBrake(state) {
+    input.brake = state;
+    brakeBtn.classList.toggle('active', state);
+  }
+  brakeBtn.addEventListener('touchstart', (e) => { e.preventDefault(); setBrake(true); }, { passive: false });
+  brakeBtn.addEventListener('touchend', () => setBrake(false));
+  brakeBtn.addEventListener('touchcancel', () => setBrake(false));
+  brakeBtn.addEventListener('mousedown', () => setBrake(true));
+  window.addEventListener('mouseup', () => setBrake(false));
 
   // Joystick touch handling
   let joyTouchId = null;
@@ -256,9 +365,11 @@
     if (activeCar) {
       const exitPos = window.NeonViceCars.getExitPosition(activeCar, THREE);
       player.position.set(exitPos.x, 0, exitPos.z);
+      resolveCircleCollisions(player.position, 0.55);
       player.visible = true;
       activeCar = null;
       exitCooldown = 0.45;
+      setBrake(false);
       resetJoystick();
       setStatus('Exited vehicle.');
     } else {
@@ -268,7 +379,7 @@
         player.visible = false;
         exitCooldown = 0.45;
         resetJoystick();
-        setStatus(`Driving ${car.name} — use joystick to drive.`);
+        setStatus(`Driving ${car.name} — joystick to steer, Brake to drift.`);
       }
     }
   }
@@ -278,14 +389,16 @@
     toggleCar();
   });
 
-  // Optional desktop keyboard fallback
+  // Desktop keyboard fallback
   const keys = {};
   window.addEventListener('keydown', (e) => {
     keys[e.code] = true;
     if (e.code === 'KeyF' || e.code === 'KeyE') toggleCar();
+    if (e.code === 'Space') setBrake(true);
   });
   window.addEventListener('keyup', (e) => {
     keys[e.code] = false;
+    if (e.code === 'Space') setBrake(false);
   });
 
   function readCombinedInput() {
@@ -295,7 +408,73 @@
     if (keys['KeyS'] || keys['ArrowDown']) my = -1;
     if (keys['KeyA'] || keys['ArrowLeft']) mx = -1;
     if (keys['KeyD'] || keys['ArrowRight']) mx = 1;
-    return { moveX: mx, moveY: my };
+    return { moveX: mx, moveY: my, brake: input.brake };
+  }
+
+  function drawMinimap() {
+    const r = minimap.width * 0.5;
+    const scale = 0.85; // px per world unit
+    const cx = activeCar ? activeCar.mesh.position.x : player.position.x;
+    const cz = activeCar ? activeCar.mesh.position.z : player.position.z;
+
+    mctx.clearRect(0, 0, minimap.width, minimap.height);
+    mctx.save();
+    mctx.beginPath();
+    mctx.arc(r, r, r - 2, 0, Math.PI * 2);
+    mctx.clip();
+
+    // Background
+    mctx.fillStyle = '#0e1324';
+    mctx.fillRect(0, 0, minimap.width, minimap.height);
+
+    // Helper world -> radar
+    function toMap(wx, wz) {
+      return [r + (wx - cx) * scale, r + (wz - cz) * scale];
+    }
+
+    // Roads
+    mctx.fillStyle = '#252b3f';
+    const [rx, rz] = toMap(-7, -120);
+    mctx.fillRect(rx, rz, 14 * scale, 240 * scale);
+    const [cxr, czr] = toMap(-120, 34);
+    mctx.fillRect(cxr, czr, 240 * scale, 12 * scale);
+
+    // Waterfront
+    mctx.fillStyle = '#0a4f78';
+    const [wx, wz] = toMap(13, -10);
+    mctx.fillRect(wx, wz, 46 * scale, 52 * scale);
+
+    // Buildings
+    mctx.fillStyle = '#47306b';
+    for (const c of cityColliders) {
+      const [bx, bz] = toMap(c.x - c.halfW, c.z - c.halfD);
+      mctx.fillRect(bx, bz, c.w * scale, c.d * scale);
+    }
+
+    // Vehicles
+    if (carsReady && window.NeonViceCars.list) {
+      for (const car of window.NeonViceCars.list) {
+        const [mx, mz] = toMap(car.mesh.position.x, car.mesh.position.z);
+        mctx.fillStyle = car.id === 'vice_coupe' ? '#ff2a85' : '#ffbe0b';
+        mctx.beginPath();
+        mctx.arc(mx, mz, 3.6, 0, Math.PI * 2);
+        mctx.fill();
+      }
+    }
+
+    // Player / Active Car Arrow at center
+    const yaw = activeCar ? activeCar.mesh.rotation.y : player.rotation.y;
+    mctx.translate(r, r);
+    mctx.rotate(-yaw + Math.PI);
+    mctx.fillStyle = '#00f5d4';
+    mctx.beginPath();
+    mctx.moveTo(0, -6);
+    mctx.lineTo(4.5, 5);
+    mctx.lineTo(-4.5, 5);
+    mctx.closePath();
+    mctx.fill();
+
+    mctx.restore();
   }
 
   window.addEventListener('resize', () => {
@@ -316,13 +495,16 @@
 
     if (activeCar) {
       if (carsReady) {
-        window.NeonViceCars.update(dt, currentInput, activeCar);
+        window.NeonViceCars.update(dt, currentInput, activeCar, resolveCircleCollisions);
       }
 
       player.position.copy(activeCar.mesh.position);
 
       carBtn.textContent = 'EXIT';
       carBtn.classList.add('visible');
+      brakeBtn.classList.add('visible');
+      speedoEl.classList.add('visible');
+      speedoEl.textContent = `${Math.round(Math.abs(activeCar.speed) * 3.6)} KM/H`;
 
       const carYaw = activeCar.mesh.rotation.y;
       const chaseDist = 9.5;
@@ -339,8 +521,11 @@
       );
     } else {
       if (carsReady) {
-        window.NeonViceCars.update(dt, { moveX: 0, moveY: 0 }, null);
+        window.NeonViceCars.update(dt, { moveX: 0, moveY: 0, brake: false }, null, resolveCircleCollisions);
       }
+
+      brakeBtn.classList.remove('visible');
+      speedoEl.classList.remove('visible');
 
       const forwardX = -Math.sin(camYaw);
       const forwardZ = -Math.cos(camYaw);
@@ -356,6 +541,7 @@
         const nz = moveVecZ / Math.max(1, mag);
         player.position.x += nx * walkSpeed * dt;
         player.position.z += nz * walkSpeed * dt;
+        resolveCircleCollisions(player.position, 0.55);
         player.rotation.y = Math.atan2(nx, nz);
       }
 
@@ -375,6 +561,7 @@
       camera.lookAt(player.position.x, player.position.y + 1.2, player.position.z);
     }
 
+    drawMinimap();
     renderer.render(scene, camera);
   }
 
