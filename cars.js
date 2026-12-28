@@ -1,5 +1,5 @@
-// cars.js - Full replacement for Neon Vice Round 4.1
-// Adds: Car-vs-car collision & bounce alongside building/world collisions.
+// cars.js - Full replacement for Neon Vice Round 5
+// Adds: setNightFactor(factor) so headlights/taillights & neon trims adapt to day/night.
 
 window.NeonViceCars = (function () {
   const cars = [];
@@ -52,10 +52,12 @@ window.NeonViceCars = (function () {
     group.add(hoodStripe);
 
     // Front headlights (+Z)
+    const headlights = [];
     for (const side of [-1, 1]) {
       const hl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.18, 0.12), headlightMat);
       hl.position.set(side * (spec.width * 0.34), spec.height * 0.55 + 0.15, spec.length * 0.5 + 0.04);
       group.add(hl);
+      headlights.push(hl);
     }
 
     // Rear taillight bar (-Z)
@@ -83,7 +85,7 @@ window.NeonViceCars = (function () {
       }
     }
 
-    return group;
+    return { group, trimMat, headlights, tailBar };
   }
 
   function init(scene, THREE) {
@@ -129,20 +131,39 @@ window.NeonViceCars = (function () {
     ];
 
     for (const spec of specs) {
-      const mesh = createCarMesh(THREE, spec);
-      mesh.position.set(spec.x, spec.y, spec.z);
-      mesh.rotation.y = spec.yaw;
-      scene.add(mesh);
+      const built = createCarMesh(THREE, spec);
+      built.group.position.set(spec.x, spec.y, spec.z);
+      built.group.rotation.y = spec.yaw;
+      scene.add(built.group);
 
       cars.push({
         ...spec,
-        mesh,
+        mesh: built.group,
+        trimMat: built.trimMat,
+        headlights: built.headlights,
+        tailBar: built.tailBar,
         speed: 0
       });
     }
 
     window.__NVCARS_LOADED__ = true;
     return cars;
+  }
+
+  function setNightFactor(nightFactor) {
+    const nf = Math.max(0, Math.min(1, nightFactor));
+    for (const car of cars) {
+      if (car.trimMat) {
+        car.trimMat.emissiveIntensity = 0.2 + nf * 0.85;
+      }
+      const hlScale = 0.85 + nf * 0.45;
+      for (const hl of car.headlights || []) {
+        hl.scale.set(1, hlScale, 1);
+      }
+      if (car.tailBar) {
+        car.tailBar.scale.set(1, 0.8 + nf * 0.5, 1);
+      }
+    }
   }
 
   function getExitPosition(car, THREE) {
@@ -246,10 +267,8 @@ window.NeonViceCars = (function () {
       }
     }
 
-    // Resolve car-vs-car collisions after movement
     resolveCarCollisions(activeCar);
 
-    // Re-check buildings/bounds in case a car got pushed into a wall
     if (typeof collisionResolver === 'function') {
       for (const car of cars) {
         collisionResolver(car.mesh.position, car.radius || 2.0);
@@ -257,5 +276,5 @@ window.NeonViceCars = (function () {
     }
   }
 
-  return { init, update, getExitPosition, list: cars };
+  return { init, update, setNightFactor, getExitPosition, list: cars };
 })();
