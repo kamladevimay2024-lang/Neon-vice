@@ -43,8 +43,7 @@ window.createCars = function (scene) {
       name: spec.name,
       mesh: group,
       speed: 0,
-      maxSpeed: spec.maxSpeed,
-      steer: 0
+      maxSpeed: spec.maxSpeed
     };
   });
 
