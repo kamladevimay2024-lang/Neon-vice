@@ -38,6 +38,38 @@ html, body, #game-wrap {
   border: 1px solid rgba(255, 140, 200, 0.35);
 }
 
+#car-btn {
+  position: absolute;
+  right: 24px;
+  bottom: 118px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  border: none;
+  background: #00e5ff;
+  color: #101322;
+  font-weight: 700;
+  pointer-events: auto;
+}
+
+#drive-controls {
+  position: absolute;
+  right: 20px;
+  bottom: 24px;
+  display: flex;
+  gap: 10px;
+  pointer-events: auto;
+}
+
+#drive-controls button {
+  width: 60px;
+  height: 60px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(20, 14, 38, 0.82);
+  color: #fff;
+  font-weight: 700;
+}
+
 #joy-zone {
   position: absolute;
   left: 24px;
