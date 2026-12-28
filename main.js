@@ -1,6 +1,5 @@
-// main.js - Full replacement for Neon Vice Round 13
-// Fixes: Solid AI car & NPC collisions on foot + driving, Jump/Sprint stay visible on foot,
-//       Gun Shop & NVPD entrance pad menus (Armory / Clear Heat).
+// main.js - Full replacement for Neon Vice Round 14
+// Supports walk-in Gun Shop interior counter interaction + roadside parking lot.
 
 (function () {
   const statusEl = document.getElementById('status');
@@ -25,8 +24,8 @@
 
   let cityColliders = [], cityBounds = { minX: -460, maxX: 460, minZ: -460, maxZ: 460 }, cityRoads = [];
   let cityWater = { x: 340, z: 0, w: 220, d: 880 };
-  let npcPos = { x: -12.2, z: 12 };
-  let gunShop = { x: -36, z: 42, doorX: -22, doorZ: 42 };
+  let npcPos = { x: -11.2, z: 12 };
+  let gunShop = { x: -34, z: 42, counterX: -39, counterZ: 42 };
   let policeStation = { x: -64, z: -72, doorX: -46, doorZ: -72 };
 
   if (window.NeonViceCity && typeof window.NeonViceCity.init === 'function') {
@@ -78,10 +77,10 @@
   const trafficReady = !!(window.NeonViceTraffic && typeof window.NeonViceTraffic.init === 'function' && window.NeonViceTraffic.init(scene, THREE));
 
   const STORY_MISSIONS = [
-    { id: 1, title: 'Act I: Neon Pickup', brief: 'North drop', reward: 1500, timeLimit: 85, radius: 11, points: [{ x: 0, z: -150 }], dialogue: ['Rico: Glad you made it out of the lot. Traffic is thick tonight.', 'Rico: Both rides are parked across the street—grab the Vice Coupe.', 'Rico: A courier left a crate up north on the main boulevard.', 'Rico: Hit the gold beacon before the clock burns out. Easy cash.'] },
+    { id: 1, title: 'Act I: Neon Pickup', brief: 'North drop', reward: 1500, timeLimit: 85, radius: 11, points: [{ x: 0, z: -150 }], dialogue: ['Rico: Glad you made it out of the lot. Traffic is thick tonight.', 'Rico: Both rides are parked right across the street—grab the Vice Coupe.', 'Rico: A courier left a crate up north on the main boulevard.', 'Rico: Hit the gold beacon before the clock burns out. Easy cash.'] },
     { id: 2, title: 'Act II: Beachfront Dash', brief: 'Beach strip', reward: 2500, timeLimit: 75, radius: 12, points: [{ x: 150, z: 0 }], dialogue: ['Rico: Clean pickup. Bad news—NVPD already flagged your plate.', 'Rico: Don’t linger near the police station; cut east toward the sand.', 'Rico: Watch for cross-traffic at the intersections and brake hard.', 'Rico: Drop the heat at the beachfront strip and check back in.', 'Rico: Move before the cruisers roll out.'] },
     { id: 3, title: 'Act III: Grid Run', brief: '2 checkpoints', reward: 4000, timeLimit: 105, radius: 12, points: [{ x: -300, z: -150 }, { x: -150, z: 300 }], dialogue: ['Rico: Syndicate wants two dead drops across the west and south grid.', 'Rico: First stop is out by West 300—use drift turns to keep speed.', 'Rico: Second drop sits way down south near Avenue 300.', 'Rico: Finish both and you’re set for the finale.'] },
-    { id: 4, title: 'Act IV: Bay Escape', brief: 'Cruiser bay', reward: 7500, timeLimit: 90, radius: 16, points: [{ x: 245, z: 22 }], dialogue: ['Rico: This is it. Everyone in Neon Vice knows your name now.', 'Rico: Take the Ocean Cruiser or blast straight to the east bay.', 'Rico: Swing past the gun shop or steal a cop car if you want style.', 'Rico: Reach the bay beacon and the city is yours.'] }
+    { id: 4, title: 'Act IV: Bay Escape', brief: 'Cruiser bay', reward: 7500, timeLimit: 90, radius: 16, points: [{ x: 245, z: 22 }], dialogue: ['Rico: This is it. Everyone in Neon Vice knows your name now.', 'Rico: Take the Ocean Cruiser or blast straight to the east bay.', 'Rico: Walk inside the Gun Shop down the block if you want gear first.', 'Rico: Reach the bay beacon and the city is yours.'] }
   ];
 
   const beaconGroup = new THREE.Group();
@@ -92,8 +91,7 @@
   beaconGroup.visible = false; scene.add(beaconGroup);
 
   let activeCar = null, exitCooldown = 0, fullMapOpen = false, dialogueOpen = false, shopOpen = false;
-  let dialogueIndex = 0, dialogueOverride = null, shopMode = null;
-  let playerVelY = 0, playerGrounded = true, hasPistol = false;
+  let shopMode = null, playerVelY = 0, playerGrounded = true, weaponTier = 0;
   let missionIndex = 0, pointIndex = 0, missionActive = false, missionTimer = STORY_MISSIONS[0].timeLimit;
   let cash = 2000, heat = 0, heatDecayTimer = 0, storyComplete = false;
   let timeOfDay = 15.5, timePaused = false, camYaw = 0, camPitch = 0.28, camDist = 7.5;
@@ -189,9 +187,17 @@
     if (activeCar || shopOpen) return;
     shopMode = mode; shopOpen = true; resetJoystick();
     if (mode === 'gun') {
-      document.getElementById('nv-s-title').textContent = 'AMMU-NEON GUN SHOP';
-      document.getElementById('nv-s-desc').textContent = hasPistol ? 'Neon Pistol already equipped ($1,000).' : 'Buy Neon Pistol for $1,000.';
-      document.getElementById('nv-s-action').textContent = hasPistol ? 'EQUIPPED' : 'BUY ($1,000)';
+      document.getElementById('nv-s-title').textContent = 'GUN SHOP COUNTER';
+      if (weaponTier === 0) {
+        document.getElementById('nv-s-desc').textContent = 'Neon Pistol — $800. Clean sidearm for street runs.';
+        document.getElementById('nv-s-action').textContent = 'BUY PISTOL ($800)';
+      } else if (weaponTier === 1) {
+        document.getElementById('nv-s-desc').textContent = 'Pulse SMG — $1,500. High-rate upgrade.';
+        document.getElementById('nv-s-action').textContent = 'BUY SMG ($1,500)';
+      } else {
+        document.getElementById('nv-s-desc').textContent = 'Full Armory Unlocked (Neon Pistol + Pulse SMG).';
+        document.getElementById('nv-s-action').textContent = 'EQUIPPED';
+      }
     } else {
       document.getElementById('nv-s-title').textContent = 'NVPD STATION';
       document.getElementById('nv-s-desc').textContent = heat > 0 ? `Pay $500 fine to clear Heat (${heat}★).` : 'No active warrant. Cop cars are parked outside.';
@@ -202,16 +208,18 @@
   function closeShop() { shopOpen = false; shopMode = null; shopBox.classList.remove('open'); }
   document.getElementById('nv-s-close').addEventListener('click', closeShop);
   document.getElementById('nv-s-action').addEventListener('click', () => {
-    if (shopMode === 'gun' && !hasPistol && cash >= 1000) { cash -= 1000; hasPistol = true; syncHUD(); }
-    else if (shopMode === 'pd' && heat > 0 && cash >= 500) { cash -= 500; heat = 0; syncHUD(); }
+    if (shopMode === 'gun') {
+      if (weaponTier === 0 && cash >= 800) { cash -= 800; weaponTier = 1; syncHUD(); }
+      else if (weaponTier === 1 && cash >= 1500) { cash -= 1500; weaponTier = 2; syncHUD(); }
+    } else if (shopMode === 'pd' && heat > 0 && cash >= 500) { cash -= 500; heat = 0; syncHUD(); }
     closeShop();
   });
 
   talkBtn.addEventListener('click', (e) => {
     e.preventDefault();
-    const dGun = Math.hypot(player.position.x - gunShop.doorX, player.position.z - gunShop.doorZ);
+    const dCounter = Math.hypot(player.position.x - gunShop.counterX, player.position.z - gunShop.counterZ);
     const dPd = Math.hypot(player.position.x - policeStation.doorX, player.position.z - policeStation.doorZ);
-    if (dGun <= 5.5) openShop('gun');
+    if (dCounter <= 4.5) openShop('gun');
     else if (dPd <= 5.5) openShop('pd');
     else openDialogue();
   });
@@ -304,7 +312,7 @@
   window.addEventListener('keydown', (e) => {
     keys[e.code] = true;
     if (e.code === 'KeyF' || e.code === 'KeyE') {
-      if (!activeCar && Math.hypot(player.position.x - gunShop.doorX, player.position.z - gunShop.doorZ) <= 5.5) openShop('gun');
+      if (!activeCar && Math.hypot(player.position.x - gunShop.counterX, player.position.z - gunShop.counterZ) <= 4.5) openShop('gun');
       else if (!activeCar && Math.hypot(player.position.x - policeStation.doorX, player.position.z - policeStation.doorZ) <= 5.5) openShop('pd');
       else if (!activeCar && Math.hypot(player.position.x - npcPos.x, player.position.z - npcPos.z) <= talkRadius && !dialogueOpen) openDialogue();
       else toggleCar();
@@ -424,7 +432,6 @@
         player.position.z += (moveVecZ / Math.max(1, mag)) * (currentInput.sprint ? sprintSpeed : walkSpeed) * dt;
         resolveCircleCollisions(player.position, 0.55);
         if (trafficReady) window.NeonViceTraffic.resolveEntityCollisions(player.position, 0.65, null, null);
-        // Solid push-out from Rico NPC
         const ndx = player.position.x - npcPos.x, ndz = player.position.z - npcPos.z, nd = Math.hypot(ndx, ndz);
         if (nd < 1.2 && nd > 0.001) { player.position.x += (ndx / nd) * (1.2 - nd); player.position.z += (ndz / nd) * (1.2 - nd); }
         player.rotation.y = Math.atan2(moveVecX, moveVecZ);
@@ -436,11 +443,11 @@
       }
       if (window.NeonVicePlayer && window.NeonVicePlayer.updateAnim) window.NeonVicePlayer.updateAnim(player, dt, mag > 0.05 ? (currentInput.sprint ? 1.0 : 0.6) : 0, !playerGrounded);
 
-      const dGun = Math.hypot(player.position.x - gunShop.doorX, player.position.z - gunShop.doorZ);
+      const dCounter = Math.hypot(player.position.x - gunShop.counterX, player.position.z - gunShop.counterZ);
       const dPd = Math.hypot(player.position.x - policeStation.doorX, player.position.z - policeStation.doorZ);
       const dNpc = Math.hypot(player.position.x - npcPos.x, player.position.z - npcPos.z);
 
-      if (dGun <= 5.5) { talkBtn.textContent = 'ENTER GUN SHOP'; talkBtn.classList.add('visible'); }
+      if (dCounter <= 4.5) { talkBtn.textContent = 'BUY WEAPONS'; talkBtn.classList.add('visible'); }
       else if (dPd <= 5.5) { talkBtn.textContent = 'ENTER NVPD'; talkBtn.classList.add('visible'); }
       else if (dNpc <= talkRadius && !storyComplete) { talkBtn.textContent = missionActive ? 'TALK TO RICO' : 'START STORY'; talkBtn.classList.add('visible'); }
       else talkBtn.classList.remove('visible');
@@ -449,11 +456,15 @@
       if (car && dist <= enterRadius) { carBtn.textContent = `ENTER ${car.name.toUpperCase()}`; carBtn.classList.add('visible'); }
       else carBtn.classList.remove('visible');
 
-      // Jump & Sprint stay visible whenever on foot
       jumpBtn.classList.add('visible');
       sprintBtn.classList.add('visible');
 
-      camera.position.lerp(new THREE.Vector3(player.position.x + Math.sin(camYaw) * Math.cos(camPitch) * camDist, player.position.y + Math.sin(camPitch) * camDist + 1.6, player.position.z + Math.cos(camYaw) * Math.cos(camPitch) * camDist), 0.18);
+      // Pull camera closer when inside the Gun Shop so the roof never blocks your view
+      const insideGunShop = Math.abs(player.position.x - gunShop.x) < 10.5 && Math.abs(player.position.z - gunShop.z) < 8.5;
+      const activeCamDist = insideGunShop ? 4.4 : camDist;
+      const activeCamPitch = insideGunShop ? Math.min(camPitch, 0.22) : camPitch;
+
+      camera.position.lerp(new THREE.Vector3(player.position.x + Math.sin(camYaw) * Math.cos(activeCamPitch) * activeCamDist, player.position.y + Math.sin(activeCamPitch) * activeCamDist + 1.5, player.position.z + Math.cos(camYaw) * Math.cos(activeCamPitch) * activeCamDist), 0.18);
       camera.lookAt(player.position.x, player.position.y + 1.2, player.position.z);
     }
 
