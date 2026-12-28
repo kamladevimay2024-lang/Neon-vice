@@ -1,5 +1,5 @@
-// cars.js - Full replacement for Neon Vice Round 4
-// Adds: brake/drift input support, building/world collision response.
+// cars.js - Full replacement for Neon Vice Round 4.1
+// Adds: Car-vs-car collision & bounce alongside building/world collisions.
 
 window.NeonViceCars = (function () {
   const cars = [];
@@ -103,7 +103,7 @@ window.NeonViceCars = (function () {
         maxSpeed: 32,
         accel: 36,
         turnRate: 2.35,
-        radius: 2.0,
+        radius: 2.15,
         bodyColor: 0xff2a85,
         trimColor: 0x00f5d4,
         hasWheels: true
@@ -121,7 +121,7 @@ window.NeonViceCars = (function () {
         maxSpeed: 24,
         accel: 24,
         turnRate: 1.55,
-        radius: 2.8,
+        radius: 3.1,
         bodyColor: 0x1b4965,
         trimColor: 0xffbe0b,
         hasWheels: false
@@ -151,6 +151,49 @@ window.NeonViceCars = (function () {
     return car.mesh.position.clone().add(localOffset);
   }
 
+  function resolveCarCollisions(activeCar) {
+    for (let i = 0; i < cars.length; i++) {
+      for (let j = i + 1; j < cars.length; j++) {
+        const a = cars[i];
+        const b = cars[j];
+        const dx = b.mesh.position.x - a.mesh.position.x;
+        const dz = b.mesh.position.z - a.mesh.position.z;
+        const minDist = (a.radius || 2.1) + (b.radius || 2.8);
+        const distSq = dx * dx + dz * dz;
+
+        if (distSq < minDist * minDist) {
+          const dist = Math.sqrt(distSq) || 0.001;
+          const nx = dx / dist;
+          const nz = dz / dist;
+          const overlap = minDist - dist;
+
+          const aDriven = activeCar && activeCar.id === a.id;
+          const bDriven = activeCar && activeCar.id === b.id;
+
+          if (aDriven && !bDriven) {
+            a.mesh.position.x -= nx * overlap * 0.65;
+            a.mesh.position.z -= nz * overlap * 0.65;
+            b.mesh.position.x += nx * overlap * 0.35;
+            b.mesh.position.z += nz * overlap * 0.35;
+          } else if (bDriven && !aDriven) {
+            a.mesh.position.x -= nx * overlap * 0.35;
+            a.mesh.position.z -= nz * overlap * 0.35;
+            b.mesh.position.x += nx * overlap * 0.65;
+            b.mesh.position.z += nz * overlap * 0.65;
+          } else {
+            a.mesh.position.x -= nx * overlap * 0.5;
+            a.mesh.position.z -= nz * overlap * 0.5;
+            b.mesh.position.x += nx * overlap * 0.5;
+            b.mesh.position.z += nz * overlap * 0.5;
+          }
+
+          a.speed *= -0.25;
+          b.speed *= -0.25;
+        }
+      }
+    }
+  }
+
   function update(dt, input, activeCar, collisionResolver) {
     for (const car of cars) {
       const isDriven = activeCar && activeCar.id === car.id;
@@ -161,7 +204,6 @@ window.NeonViceCars = (function () {
         const steer = input.moveX || 0;
 
         if (braking) {
-          // Strong handbrake slowdown + tighter drift turn rate
           car.speed *= Math.pow(0.06, dt);
           if (Math.abs(car.speed) > 0.35) {
             const dir = car.speed >= 0 ? 1 : -1;
@@ -196,12 +238,21 @@ window.NeonViceCars = (function () {
       if (typeof collisionResolver === 'function') {
         const hit = collisionResolver(car.mesh.position, car.radius || 2.0);
         if (hit) {
-          // Dampen speed on impact so bumping walls feels solid
           const movedDist = Math.hypot(car.mesh.position.x - prevX, car.mesh.position.z - prevZ);
           if (movedDist < 0.05 || Math.abs(car.speed) > 2) {
             car.speed *= 0.25;
           }
         }
+      }
+    }
+
+    // Resolve car-vs-car collisions after movement
+    resolveCarCollisions(activeCar);
+
+    // Re-check buildings/bounds in case a car got pushed into a wall
+    if (typeof collisionResolver === 'function') {
+      for (const car of cars) {
+        collisionResolver(car.mesh.position, car.radius || 2.0);
       }
     }
   }
