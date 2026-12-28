@@ -1,5 +1,6 @@
-// main.js - Full replacement for Neon Vice Round 4.1
-// Adds: Tappable minimap -> Full-screen map modal, car-vs-car collision support.
+// main.js - Full replacement for Neon Vice Round 5
+// Adds: Dynamic Day/Night cycle, sun/moon arc, fog & sky blending,
+//       tappable clock pill (cycle/pause time), keeps all Round 4.1 features.
 
 (function () {
   const statusEl = document.getElementById('status');
@@ -15,14 +16,19 @@
 
   // --- Scene, Camera, Renderer ---
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x0b0e1a);
-  scene.fog = new THREE.FogExp2(0x0b0e1a, 0.0085);
+  const skyDay = new THREE.Color(0x7cc6fe);
+  const skyDusk = new THREE.Color(0xf4845f);
+  const skyNight = new THREE.Color(0x0a0f24);
+
+  scene.background = skyDay.clone();
+  const fog = new THREE.FogExp2(0x7cc6fe, 0.0055);
+  scene.fog = fog;
 
   const camera = new THREE.PerspectiveCamera(
     65,
     window.innerWidth / window.innerHeight,
     0.1,
-    360
+    380
   );
 
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -32,13 +38,19 @@
   renderer.domElement.style.touchAction = 'none';
   document.body.appendChild(renderer.domElement);
 
-  // --- Lighting ---
-  const hemiLight = new THREE.HemisphereLight(0x99ccff, 0x221133, 1.05);
+  // --- Lighting & Sun/Moon ---
+  const hemiLight = new THREE.HemisphereLight(0xdbeeff, 0x3b2f4f, 1.55);
   scene.add(hemiLight);
 
-  const dirLight = new THREE.DirectionalLight(0xfff0dd, 1.15);
-  dirLight.position.set(24, 48, 22);
-  scene.add(dirLight);
+  const sunLight = new THREE.DirectionalLight(0xfff5e0, 1.9);
+  sunLight.position.set(45, 70, 35);
+  scene.add(sunLight);
+
+  const sunOrb = new THREE.Mesh(
+    new THREE.SphereGeometry(6, 12, 12),
+    new THREE.MeshBasicMaterial({ color: 0xffe680 })
+  );
+  scene.add(sunOrb);
 
   // --- Load City ---
   let cityColliders = [];
@@ -54,7 +66,6 @@
 
   function resolveCircleCollisions(pos, radius) {
     let hit = false;
-
     if (pos.x < cityBounds.minX + radius) { pos.x = cityBounds.minX + radius; hit = true; }
     if (pos.x > cityBounds.maxX - radius) { pos.x = cityBounds.maxX - radius; hit = true; }
     if (pos.z < cityBounds.minZ + radius) { pos.z = cityBounds.minZ + radius; hit = true; }
@@ -100,7 +111,7 @@
   if (window.NeonViceCars && typeof window.NeonViceCars.init === 'function') {
     window.NeonViceCars.init(scene, THREE);
     carsReady = true;
-    setStatus('Round 4.1: Car collisions + Full map tap.');
+    setStatus('Round 5: Dynamic Day/Night active.');
   } else {
     setStatus('WARNING: cars.js not loaded or missing init().');
   }
@@ -112,6 +123,11 @@
   const enterRadius = 4.8;
   const walkSpeed = 9.0;
 
+  // Day/Night clock (0-24h; starts at bright late-afternoon 15.5)
+  let timeOfDay = 15.5;
+  let timePaused = false;
+  const daySpeedHoursPerSec = 0.32; // ~75s per full 24h cycle
+
   let camYaw = 0;
   let camPitch = 0.28;
   let camDist = 7.5;
@@ -121,6 +137,20 @@
   // --- UI Styles ---
   const uiStyle = document.createElement('style');
   uiStyle.textContent = `
+    #nv-clock-btn {
+      position: fixed;
+      top: 46px;
+      left: 10px;
+      z-index: 35;
+      padding: 6px 11px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 230, 128, 0.7);
+      background: rgba(10, 14, 26, 0.72);
+      color: #ffe680;
+      font: bold 12px monospace;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
     #nv-joy-base {
       position: fixed;
       left: 22px;
@@ -128,8 +158,8 @@
       width: 118px;
       height: 118px;
       border-radius: 50%;
-      background: rgba(255, 255, 255, 0.08);
-      border: 2px solid rgba(0, 245, 212, 0.55);
+      background: rgba(255, 255, 255, 0.12);
+      border: 2px solid rgba(0, 245, 212, 0.75);
       touch-action: none;
       z-index: 20;
     }
@@ -142,7 +172,7 @@
       margin-left: -24px;
       margin-top: -24px;
       border-radius: 50%;
-      background: rgba(0, 245, 212, 0.72);
+      background: rgba(0, 245, 212, 0.85);
       box-shadow: 0 0 12px rgba(0, 245, 212, 0.6);
       pointer-events: none;
     }
@@ -184,8 +214,8 @@
       bottom: 148px;
       color: #00f5d4;
       font: bold 16px monospace;
-      background: rgba(10, 14, 26, 0.72);
-      border: 1px solid rgba(0, 245, 212, 0.45);
+      background: rgba(10, 14, 26, 0.78);
+      border: 1px solid rgba(0, 245, 212, 0.55);
       padding: 5px 10px;
       border-radius: 8px;
       z-index: 20;
@@ -244,6 +274,22 @@
   `;
   document.head.appendChild(uiStyle);
 
+  // Clock toggle button (tap to jump Daylight -> Sunset -> Night -> Auto)
+  const clockBtn = document.createElement('button');
+  clockBtn.id = 'nv-clock-btn';
+  clockBtn.textContent = '15:30 DAY';
+  document.body.appendChild(clockBtn);
+
+  let cycleMode = 0; // 0: Auto, 1: Lock Day, 2: Lock Dusk, 3: Lock Night
+  function cycleClockMode() {
+    cycleMode = (cycleMode + 1) % 4;
+    if (cycleMode === 1) { timeOfDay = 12.5; timePaused = true; }
+    else if (cycleMode === 2) { timeOfDay = 18.4; timePaused = true; }
+    else if (cycleMode === 3) { timeOfDay = 0.5; timePaused = true; }
+    else { timePaused = false; }
+  }
+  clockBtn.addEventListener('click', (e) => { e.stopPropagation(); cycleClockMode(); });
+
   // Joystick
   const joyBase = document.createElement('div');
   joyBase.id = 'nv-joy-base';
@@ -270,7 +316,7 @@
   speedoEl.textContent = '0 KM/H';
   document.body.appendChild(speedoEl);
 
-  // Radar Minimap (tappable to open full map)
+  // Minimap
   const minimap = document.createElement('canvas');
   minimap.id = 'nv-minimap';
   minimap.width = 112;
@@ -304,28 +350,15 @@
     setBrake(false);
     drawFullMap();
   }
-
   function closeFullMap() {
     fullMapOpen = false;
     fullMapOverlay.classList.remove('open');
   }
-
-  minimap.addEventListener('click', (e) => {
-    e.stopPropagation();
-    openFullMap();
-  });
-  minimap.addEventListener('touchend', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    openFullMap();
-  }, { passive: false });
-
+  minimap.addEventListener('click', (e) => { e.stopPropagation(); openFullMap(); });
+  minimap.addEventListener('touchend', (e) => { e.preventDefault(); e.stopPropagation(); openFullMap(); }, { passive: false });
   fullMapClose.addEventListener('click', closeFullMap);
-  fullMapOverlay.addEventListener('click', (e) => {
-    if (e.target === fullMapOverlay) closeFullMap();
-  });
+  fullMapOverlay.addEventListener('click', (e) => { if (e.target === fullMapOverlay) closeFullMap(); });
 
-  // Brake button events
   function setBrake(state) {
     input.brake = state;
     brakeBtn.classList.toggle('active', state);
@@ -376,10 +409,7 @@
   joyBase.addEventListener('touchmove', (e) => {
     e.preventDefault();
     for (const t of e.changedTouches) {
-      if (t.identifier === joyTouchId) {
-        updateJoystickFromTouch(t);
-        break;
-      }
+      if (t.identifier === joyTouchId) { updateJoystickFromTouch(t); break; }
     }
   }, { passive: false });
 
@@ -414,7 +444,6 @@
         const dy = t.clientY - lastOrbitY;
         lastOrbitX = t.clientX;
         lastOrbitY = t.clientY;
-
         camYaw -= dx * 0.0065;
         camPitch = Math.max(0.08, Math.min(0.85, camPitch + dy * 0.004));
       }
@@ -433,10 +462,7 @@
     let bestDist = Infinity;
     for (const car of window.NeonViceCars.list) {
       const d = player.position.distanceTo(car.mesh.position);
-      if (d < bestDist) {
-        bestDist = d;
-        best = car;
-      }
+      if (d < bestDist) { bestDist = d; best = car; }
     }
     return { car: best, dist: bestDist };
   }
@@ -466,17 +492,14 @@
     }
   }
 
-  carBtn.addEventListener('click', (e) => {
-    e.preventDefault();
-    toggleCar();
-  });
+  carBtn.addEventListener('click', (e) => { e.preventDefault(); toggleCar(); });
 
-  // Desktop keyboard fallback
   const keys = {};
   window.addEventListener('keydown', (e) => {
     keys[e.code] = true;
     if (e.code === 'KeyF' || e.code === 'KeyE') toggleCar();
     if (e.code === 'KeyM') (fullMapOpen ? closeFullMap() : openFullMap());
+    if (e.code === 'KeyT') cycleClockMode();
     if (e.code === 'Space') setBrake(true);
   });
   window.addEventListener('keyup', (e) => {
@@ -495,17 +518,57 @@
     return { moveX: mx, moveY: my, brake: input.brake };
   }
 
+  function updateDayNight(dt) {
+    if (!timePaused) {
+      timeOfDay = (timeOfDay + dt * daySpeedHoursPerSec) % 24;
+    }
+
+    // Sun angle around sky
+    const angle = ((timeOfDay - 6) / 24) * Math.PI * 2;
+    const radius = 145;
+    const sx = Math.cos(angle) * radius;
+    const sy = Math.sin(angle) * radius;
+    sunLight.position.set(sx, Math.max(-40, sy), 40);
+
+    const anchorX = activeCar ? activeCar.mesh.position.x : player.position.x;
+    const anchorZ = activeCar ? activeCar.mesh.position.z : player.position.z;
+    sunOrb.position.set(anchorX + sx * 0.85, Math.max(-35, sy * 0.85), anchorZ + 35);
+
+    // Day (0..1), Dusk (bell around 6 & 18), Night (0..1)
+    const daylight = Math.max(0, Math.min(1, (Math.sin(angle) + 0.25) / 0.85));
+    const dusk = Math.exp(-Math.pow((Math.sin(angle)) / 0.38, 2)) * (1 - daylight * 0.55);
+    const night = Math.max(0, 1 - daylight);
+
+    const skyCol = skyNight.clone().lerp(skyDay, daylight).lerp(skyDusk, dusk * 0.65);
+    scene.background.copy(skyCol);
+    fog.color.copy(skyCol);
+    fog.density = 0.0045 + night * 0.0045;
+
+    hemiLight.intensity = 0.55 + daylight * 1.15 + dusk * 0.25;
+    sunLight.intensity = 0.25 + daylight * 1.85 + dusk * 0.55;
+    sunLight.color.setHex(dusk > 0.35 ? 0xffa06a : 0xfff5e0);
+    sunOrb.material.color.setHex(night > 0.65 ? 0xdbeafe : dusk > 0.35 ? 0xff8c61 : 0xffe680);
+
+    if (carsReady && typeof window.NeonViceCars.setNightFactor === 'function') {
+      window.NeonViceCars.setNightFactor(night);
+    }
+
+    const hh = String(Math.floor(timeOfDay)).padStart(2, '0');
+    const mm = String(Math.floor((timeOfDay % 1) * 60)).padStart(2, '0');
+    const phase = night > 0.62 ? 'NIGHT' : dusk > 0.35 ? 'DUSK' : 'DAY';
+    const modeTag = timePaused ? ' [LOCK]' : '';
+    clockBtn.textContent = `${hh}:${mm} ${phase}${modeTag}`;
+  }
+
   function renderMapScene(ctx, w, h, centerX, centerZ, scale, circular) {
     ctx.clearRect(0, 0, w, h);
     ctx.save();
-
     if (circular) {
       const r = w * 0.5;
       ctx.beginPath();
       ctx.arc(r, r, r - 2, 0, Math.PI * 2);
       ctx.clip();
     }
-
     ctx.fillStyle = '#0e1324';
     ctx.fillRect(0, 0, w, h);
 
@@ -513,26 +576,22 @@
       return [w * 0.5 + (wx - centerX) * scale, h * 0.5 + (wz - centerZ) * scale];
     }
 
-    // Roads
     ctx.fillStyle = '#252b3f';
     const [rx, rz] = toMap(-7, -120);
     ctx.fillRect(rx, rz, 14 * scale, 240 * scale);
     const [cxr, czr] = toMap(-120, 34);
     ctx.fillRect(cxr, czr, 240 * scale, 12 * scale);
 
-    // Waterfront
     ctx.fillStyle = '#0a4f78';
     const [wx, wz] = toMap(13, -10);
     ctx.fillRect(wx, wz, 46 * scale, 52 * scale);
 
-    // Buildings
     ctx.fillStyle = '#47306b';
     for (const c of cityColliders) {
       const [bx, bz] = toMap(c.x - c.halfW, c.z - c.halfD);
       ctx.fillRect(bx, bz, c.w * scale, c.d * scale);
     }
 
-    // Vehicles
     if (carsReady && window.NeonViceCars.list) {
       for (const car of window.NeonViceCars.list) {
         const [mx, mz] = toMap(car.mesh.position.x, car.mesh.position.z);
@@ -543,7 +602,6 @@
       }
     }
 
-    // Player / Active Car Arrow
     const px = activeCar ? activeCar.mesh.position.x : player.position.x;
     const pz = activeCar ? activeCar.mesh.position.z : player.position.z;
     const [arrowX, arrowY] = toMap(px, pz);
@@ -555,18 +613,13 @@
     ctx.fillStyle = '#00f5d4';
     ctx.beginPath();
     if (circular) {
-      ctx.moveTo(0, -6);
-      ctx.lineTo(4.5, 5);
-      ctx.lineTo(-4.5, 5);
+      ctx.moveTo(0, -6); ctx.lineTo(4.5, 5); ctx.lineTo(-4.5, 5);
     } else {
-      ctx.moveTo(0, -10);
-      ctx.lineTo(7, 9);
-      ctx.lineTo(-7, 9);
+      ctx.moveTo(0, -10); ctx.lineTo(7, 9); ctx.lineTo(-7, 9);
     }
     ctx.closePath();
     ctx.fill();
     ctx.restore();
-
     ctx.restore();
   }
 
@@ -577,7 +630,6 @@
   }
 
   function drawFullMap() {
-    // Shows full city overview centered around (0, 15)
     renderMapScene(fctx, fullMapCanvas.width, fullMapCanvas.height, 0, 15, 1.55, false);
   }
 
@@ -594,6 +646,7 @@
     const dt = Math.min(clock.getDelta(), 0.05);
 
     if (exitCooldown > 0) exitCooldown -= dt;
+    updateDayNight(dt);
 
     const currentInput = readCombinedInput();
 
@@ -601,7 +654,6 @@
       if (carsReady) {
         window.NeonViceCars.update(dt, currentInput, activeCar, resolveCircleCollisions);
       }
-
       player.position.copy(activeCar.mesh.position);
 
       carBtn.textContent = 'EXIT';
@@ -627,7 +679,6 @@
       if (carsReady) {
         window.NeonViceCars.update(dt, { moveX: 0, moveY: 0, brake: false }, null, resolveCircleCollisions);
       }
-
       brakeBtn.classList.remove('visible');
       speedoEl.classList.remove('visible');
 
