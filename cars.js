@@ -1,4 +1,6 @@
-// cars.js - Full replacement for Neon Vice Round 3
+// cars.js - Full replacement for Neon Vice Round 4
+// Adds: brake/drift input support, building/world collision response.
+
 window.NeonViceCars = (function () {
   const cars = [];
 
@@ -33,7 +35,7 @@ window.NeonViceCars = (function () {
     chassis.position.y = spec.height * 0.5 + 0.22;
     group.add(chassis);
 
-    // Cabin / windshield (shifted slightly toward -Z so hood reads clearly in +Z)
+    // Cabin shifted slightly toward -Z so hood reads clearly in +Z
     const cabin = new THREE.Mesh(
       new THREE.BoxGeometry(spec.width * 0.82, spec.height * 0.58, spec.length * 0.46),
       glassMat
@@ -41,7 +43,7 @@ window.NeonViceCars = (function () {
     cabin.position.set(0, spec.height + 0.36, -spec.length * 0.08);
     group.add(cabin);
 
-    // Hood / nose wedge accent at FRONT (+Z)
+    // Hood accent stripe at FRONT (+Z)
     const hoodStripe = new THREE.Mesh(
       new THREE.BoxGeometry(spec.width * 0.45, 0.08, spec.length * 0.36),
       trimMat
@@ -61,7 +63,6 @@ window.NeonViceCars = (function () {
     tailBar.position.set(0, spec.height * 0.55 + 0.15, -spec.length * 0.5 - 0.04);
     group.add(tailBar);
 
-    // Wheels (for land vehicles)
     if (spec.hasWheels) {
       const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.32, 14);
       wheelGeo.rotateZ(Math.PI * 0.5);
@@ -94,14 +95,15 @@ window.NeonViceCars = (function () {
         name: 'Vice Coupe',
         x: 0,
         y: 0,
-        z: 9, // Directly ahead of player spawn at (0, 0, 0)
-        yaw: Math.PI, // Facing back toward player so headlights/hood are immediately obvious
+        z: 9,
+        yaw: Math.PI,
         width: 2.1,
         height: 0.85,
         length: 4.4,
-        maxSpeed: 28,
-        accel: 34,
-        turnRate: 2.3,
+        maxSpeed: 32,
+        accel: 36,
+        turnRate: 2.35,
+        radius: 2.0,
         bodyColor: 0xff2a85,
         trimColor: 0x00f5d4,
         hasWheels: true
@@ -116,9 +118,10 @@ window.NeonViceCars = (function () {
         width: 2.8,
         height: 1.1,
         length: 6.6,
-        maxSpeed: 22,
-        accel: 22,
-        turnRate: 1.5,
+        maxSpeed: 24,
+        accel: 24,
+        turnRate: 1.55,
+        radius: 2.8,
         bodyColor: 0x1b4965,
         trimColor: 0xffbe0b,
         hasWheels: false
@@ -134,8 +137,7 @@ window.NeonViceCars = (function () {
       cars.push({
         ...spec,
         mesh,
-        speed: 0,
-        steerAngle: 0
+        speed: 0
       });
     }
 
@@ -144,47 +146,63 @@ window.NeonViceCars = (function () {
   }
 
   function getExitPosition(car, THREE) {
-    // Place player beside left door; if blocked, fallback to right door
-    const candidates = [
-      new THREE.Vector3(-(car.width * 0.5 + 1.4), 0, 0),
-      new THREE.Vector3(car.width * 0.5 + 1.4, 0, 0)
-    ];
-    for (const localOffset of candidates) {
-      localOffset.applyAxisAngle(new THREE.Vector3(0, 1, 0), car.mesh.rotation.y);
-      return car.mesh.position.clone().add(localOffset);
-    }
-    return car.mesh.position.clone();
+    const localOffset = new THREE.Vector3(-(car.width * 0.5 + 1.4), 0, 0);
+    localOffset.applyAxisAngle(new THREE.Vector3(0, 1, 0), car.mesh.rotation.y);
+    return car.mesh.position.clone().add(localOffset);
   }
 
-  function update(dt, input, activeCar) {
+  function update(dt, input, activeCar, collisionResolver) {
     for (const car of cars) {
       const isDriven = activeCar && activeCar.id === car.id;
+      const braking = isDriven && !!input.brake;
 
       if (isDriven) {
-        // Joystick mapping: y > 0 = forward (+Z local), y < 0 = reverse/brake, x = steer
         const throttle = input.moveY || 0;
         const steer = input.moveX || 0;
 
-        if (Math.abs(throttle) > 0.04) {
-          car.speed += throttle * car.accel * dt;
+        if (braking) {
+          // Strong handbrake slowdown + tighter drift turn rate
+          car.speed *= Math.pow(0.06, dt);
+          if (Math.abs(car.speed) > 0.35) {
+            const dir = car.speed >= 0 ? 1 : -1;
+            car.mesh.rotation.y -= steer * (car.turnRate * 1.45) * dir * dt;
+          }
         } else {
-          car.speed *= Math.pow(0.15, dt);
-        }
+          if (Math.abs(throttle) > 0.04) {
+            car.speed += throttle * car.accel * dt;
+          } else {
+            car.speed *= Math.pow(0.18, dt);
+          }
 
-        car.speed = Math.max(-car.maxSpeed * 0.45, Math.min(car.maxSpeed, car.speed));
+          car.speed = Math.max(-car.maxSpeed * 0.45, Math.min(car.maxSpeed, car.speed));
 
-        if (Math.abs(car.speed) > 0.35) {
-          const dir = car.speed >= 0 ? 1 : -1;
-          car.mesh.rotation.y -= steer * car.turnRate * dir * dt;
+          if (Math.abs(car.speed) > 0.35) {
+            const dir = car.speed >= 0 ? 1 : -1;
+            car.mesh.rotation.y -= steer * car.turnRate * dir * dt;
+          }
         }
       } else {
         car.speed *= Math.pow(0.08, dt);
       }
 
+      const prevX = car.mesh.position.x;
+      const prevZ = car.mesh.position.z;
+
       const forwardX = Math.sin(car.mesh.rotation.y);
       const forwardZ = Math.cos(car.mesh.rotation.y);
       car.mesh.position.x += forwardX * car.speed * dt;
       car.mesh.position.z += forwardZ * car.speed * dt;
+
+      if (typeof collisionResolver === 'function') {
+        const hit = collisionResolver(car.mesh.position, car.radius || 2.0);
+        if (hit) {
+          // Dampen speed on impact so bumping walls feels solid
+          const movedDist = Math.hypot(car.mesh.position.x - prevX, car.mesh.position.z - prevZ);
+          if (movedDist < 0.05 || Math.abs(car.speed) > 2) {
+            car.speed *= 0.25;
+          }
+        }
+      }
     }
   }
 
