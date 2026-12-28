@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Neon Vice 3D - Base</title>
+  <title>Neon Vice 3D - Round 3</title>
   <link rel="stylesheet" href="style.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 </head>
@@ -11,7 +11,14 @@
   <div id="game-wrap"></div>
 
   <div id="hud" class="hidden">
-    <div id="status">Base Ready - Check Walk Direction</div>
+    <div id="status">Swipe screen to orbit • Joystick to walk</div>
+    <button id="car-btn" class="hidden" type="button">ENTER CAR</button>
+    <div id="drive-controls" class="hidden">
+      <button id="btn-left" type="button">◀</button>
+      <button id="btn-right" type="button">▶</button>
+      <button id="btn-brake" type="button">REV</button>
+      <button id="btn-gas" type="button">GAS</button>
+    </div>
     <div id="joy-zone">
       <div id="joy-base">
         <div id="joy-knob"></div>
@@ -21,13 +28,13 @@
 
   <div id="start-overlay">
     <h1>NEON VICE 3D</h1>
-    <p>Step 2 Base Build (Landscape)</p>
+    <p>Round 3: Walk, Orbit & Drive (Landscape)</p>
     <button id="play-btn" type="button">TAP TO PLAY</button>
   </div>
 
   <script src="city.js"></script>
   <script src="player.js"></script>
+  <script src="cars.js"></script>
   <script src="main.js"></script>
 </body>
 </html>
-
