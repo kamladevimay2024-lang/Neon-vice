@@ -1,6 +1,6 @@
-// main.js - Full replacement for Neon Vice Round 8 (Living AI Traffic + Heat)
-// Integrates traffic.js, heat stars (0-3), radar dots for traffic,
-// while preserving Round 7's 4-act story, day/night cycle, collisions & UI.
+// main.js - Full replacement for Neon Vice Round 9
+// Adds: Interactive Story Fixer NPC (missions only start after talking to NPC),
+//       guaranteed visible boulevard traffic, radar NPC icon, dialogue modal.
 
 (function () {
   const statusEl = document.getElementById('status');
@@ -21,7 +21,7 @@
   const skyNight = new THREE.Color(0x0a0f24);
 
   scene.background = skyDay.clone();
-  const fog = new THREE.FogExp2(0x7cc6fe, 0.0022);
+  const fog = new THREE.FogExp2(0x7cc6fe, 0.0018);
   scene.fog = fog;
 
   const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 850);
@@ -106,6 +106,34 @@
     scene.add(player);
   }
 
+  // --- Story Fixer NPC (Right beside spawn at X=4.8, Z=4.5) ---
+  const npcPos = { x: 4.8, z: 4.5 };
+  const npcGroup = new THREE.Group();
+  const npcBody = new THREE.Mesh(
+    new THREE.BoxGeometry(0.75, 1.75, 0.55),
+    new THREE.MeshStandardMaterial({ color: 0xffbe0b, roughness: 0.45 })
+  );
+  npcBody.position.y = 0.87;
+  npcGroup.add(npcBody);
+
+  const npcHalo = new THREE.Mesh(
+    new THREE.RingGeometry(0.9, 1.25, 24),
+    new THREE.MeshBasicMaterial({ color: 0xffbe0b, side: THREE.DoubleSide })
+  );
+  npcHalo.rotation.x = -Math.PI * 0.5;
+  npcHalo.position.y = 0.08;
+  npcGroup.add(npcHalo);
+
+  const npcMarker = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.45, 0),
+    new THREE.MeshBasicMaterial({ color: 0x00f5d4 })
+  );
+  npcMarker.position.y = 2.55;
+  npcGroup.add(npcMarker);
+
+  npcGroup.position.set(npcPos.x, 0, npcPos.z);
+  scene.add(npcGroup);
+
   // --- Load Cars ---
   let carsReady = false;
   if (window.NeonViceCars && typeof window.NeonViceCars.init === 'function') {
@@ -122,12 +150,13 @@
 
   // --- Story Missions ---
   const STORY_MISSIONS = [
-    { id: 1, title: 'Act I: Neon Pickup', brief: 'Hop in the Vice Coupe and hit the north boulevard drop.', reward: 1500, timeLimit: 75, radius: 11, points: [{ x: 0, z: -150 }] },
-    { id: 2, title: 'Act II: Beachfront Dash', brief: 'Cut east to the beachfront strip before the clock runs out.', reward: 2500, timeLimit: 65, radius: 12, points: [{ x: 150, z: 0 }] },
-    { id: 3, title: 'Act III: Grid Run', brief: 'Clear both avenue checkpoints across west & south Vice.', reward: 4000, timeLimit: 95, radius: 12, points: [{ x: -300, z: -150 }, { x: -150, z: 300 }] },
-    { id: 4, title: 'Act IV: Bay Escape', brief: 'Reach the Ocean Cruiser bay to lock in your escape.', reward: 7500, timeLimit: 80, radius: 16, points: [{ x: 245, z: 22 }] }
+    { id: 1, title: 'Act I: Neon Pickup', line: 'V, grab the Vice Coupe and drop a package up north on the boulevard.', brief: 'North boulevard drop', reward: 1500, timeLimit: 75, radius: 11, points: [{ x: 0, z: -150 }] },
+    { id: 2, title: 'Act II: Beachfront Dash', line: 'Cops are sniffing around. Cut east to the beach strip fast.', brief: 'Beachfront strip drop', reward: 2500, timeLimit: 65, radius: 12, points: [{ x: 150, z: 0 }] },
+    { id: 3, title: 'Act III: Grid Run', line: 'Hit both avenue checkpoints across west and south Vice.', brief: '2 avenue checkpoints', reward: 4000, timeLimit: 95, radius: 12, points: [{ x: -300, z: -150 }, { x: -150, z: 300 }] },
+    { id: 4, title: 'Act IV: Bay Escape', line: 'Final run—reach the Ocean Cruiser bay and disappear.', brief: 'Ocean Cruiser bay', reward: 7500, timeLimit: 80, radius: 16, points: [{ x: 245, z: 22 }] }
   ];
 
+  // 3D Beacon (only visible while a mission is active)
   const beaconGroup = new THREE.Group();
   const beaconRing = new THREE.Mesh(
     new THREE.RingGeometry(7.2, 9.6, 32),
@@ -143,20 +172,24 @@
   );
   beaconPillar.position.y = 32.5;
   beaconGroup.add(beaconPillar);
+  beaconGroup.visible = false;
   scene.add(beaconGroup);
 
   // --- State ---
   let activeCar = null;
   let exitCooldown = 0;
   let fullMapOpen = false;
+  let dialogueOpen = false;
   const enterRadius = 4.8;
+  const talkRadius = 5.5;
   const walkSpeed = 9.0;
 
   let missionIndex = 0;
   let pointIndex = 0;
+  let missionActive = false; // Starts FALSE — must talk to NPC!
   let missionTimer = STORY_MISSIONS[0].timeLimit;
   let cash = 0;
-  let heat = 0; // 0..3 stars
+  let heat = 0;
   let heatDecayTimer = 0;
   let storyComplete = false;
   let bannerTimeout = null;
@@ -197,6 +230,30 @@
     }
     #nv-mission-title { color: #00f5d4; font-weight: bold; font-size: 12px; margin-bottom: 2px; }
     #nv-mission-meta { display: flex; justify-content: space-between; gap: 8px; margin-top: 5px; font: bold 11px monospace; color: #ffbe0b; }
+    #nv-talk-btn {
+      position: fixed; left: 50%; bottom: 38px; transform: translateX(-50%);
+      padding: 12px 22px; border-radius: 12px; border: 2px solid #ffbe0b;
+      background: rgba(18, 14, 30, 0.92); color: #ffe680; font: bold 14px sans-serif;
+      z-index: 36; display: none; touch-action: manipulation;
+    }
+    #nv-talk-btn.visible { display: block; }
+    #nv-dialogue {
+      position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      width: min(86vw, 360px); z-index: 65; padding: 16px; border-radius: 14px;
+      border: 2px solid #00f5d4; background: rgba(11, 15, 29, 0.96); color: #f8fafc;
+      font: 14px/1.45 sans-serif; display: none;
+    }
+    #nv-dialogue.open { display: block; }
+    #nv-dialogue-name { color: #ffbe0b; font-weight: bold; font-size: 13px; margin-bottom: 4px; }
+    #nv-dialogue-btns { display: flex; gap: 10px; margin-top: 14px; justify-content: flex-end; }
+    #nv-dialogue-accept {
+      padding: 10px 16px; border-radius: 10px; border: none;
+      background: #00f5d4; color: #09101d; font: bold 13px sans-serif;
+    }
+    #nv-dialogue-close {
+      padding: 10px 14px; border-radius: 10px; border: 1px solid #64748b;
+      background: transparent; color: #e2e8f0; font: bold 13px sans-serif;
+    }
     #nv-banner {
       position: fixed; left: 50%; top: 22%; transform: translate(-50%, -50%); z-index: 50;
       padding: 12px 20px; border-radius: 12px; border: 2px solid #ffbe0b;
@@ -264,17 +321,38 @@
 
   const heatEl = document.createElement('div');
   heatEl.id = 'nv-heat';
-  heatEl.textContent = 'HEAT ○○○';
   document.body.appendChild(heatEl);
 
   const missionCard = document.createElement('div');
   missionCard.id = 'nv-mission-card';
-  missionCard.innerHTML = `<div id="nv-mission-title"></div><div id="nv-mission-brief"></div><div id="nv-mission-meta"><span id="nv-mission-timer">00s</span><span id="nv-mission-cash">$0</span></div>`;
+  missionCard.innerHTML = `<div id="nv-mission-title"></div><div id="nv-mission-brief"></div><div id="nv-mission-meta"><span id="nv-mission-timer">--</span><span id="nv-mission-cash">$0</span></div>`;
   document.body.appendChild(missionCard);
   const mTitleEl = document.getElementById('nv-mission-title');
   const mBriefEl = document.getElementById('nv-mission-brief');
   const mTimerEl = document.getElementById('nv-mission-timer');
   const mCashEl = document.getElementById('nv-mission-cash');
+
+  const talkBtn = document.createElement('button');
+  talkBtn.id = 'nv-talk-btn';
+  talkBtn.textContent = 'TALK TO FIXER';
+  document.body.appendChild(talkBtn);
+
+  const dialogueBox = document.createElement('div');
+  dialogueBox.id = 'nv-dialogue';
+  dialogueBox.innerHTML = `
+    <div id="nv-dialogue-name">RICO (VICE FIXER)</div>
+    <div id="nv-dialogue-title" style="font-weight:bold;color:#00f5d4;margin-bottom:6px;"></div>
+    <div id="nv-dialogue-line"></div>
+    <div id="nv-dialogue-btns">
+      <button id="nv-dialogue-close">LATER</button>
+      <button id="nv-dialogue-accept">START MISSION</button>
+    </div>
+  `;
+  document.body.appendChild(dialogueBox);
+  const dTitleEl = document.getElementById('nv-dialogue-title');
+  const dLineEl = document.getElementById('nv-dialogue-line');
+  const dAcceptBtn = document.getElementById('nv-dialogue-accept');
+  const dCloseBtn = document.getElementById('nv-dialogue-close');
 
   const bannerEl = document.createElement('div');
   bannerEl.id = 'nv-banner';
@@ -286,9 +364,7 @@
   document.body.appendChild(replayBtn);
 
   function updateHeatHUD() {
-    const filled = '★'.repeat(heat);
-    const empty = '○'.repeat(Math.max(0, 3 - heat));
-    heatEl.textContent = `HEAT ${filled}${empty}`;
+    heatEl.textContent = `HEAT ${'★'.repeat(heat)}${'○'.repeat(Math.max(0, 3 - heat))}`;
   }
 
   function showBanner(text, duration = 2200) {
@@ -301,16 +377,22 @@
   function getActiveMission() { return STORY_MISSIONS[missionIndex] || null; }
   function getCurrentTarget() {
     const m = getActiveMission();
-    if (!m || storyComplete) return null;
+    if (!m || !missionActive || storyComplete) return null;
     return m.points[pointIndex] || null;
   }
 
   function syncMissionHUD() {
     if (storyComplete) {
       mTitleEl.textContent = 'Story Complete!';
-      mBriefEl.textContent = 'You own Neon Vice. Free-roam or replay.';
+      mBriefEl.textContent = 'Free-roam or tap Replay.';
       mTimerEl.textContent = 'DONE';
       replayBtn.classList.add('visible');
+    } else if (!missionActive) {
+      const m = getActiveMission();
+      mTitleEl.textContent = 'Free Roam';
+      mBriefEl.textContent = `Talk to Rico (gold NPC) to start ${m.title}.`;
+      mTimerEl.textContent = 'IDLE';
+      replayBtn.classList.remove('visible');
     } else {
       const m = getActiveMission();
       const stepLabel = m.points.length > 1 ? ` (${pointIndex + 1}/${m.points.length})` : '';
@@ -322,11 +404,44 @@
     mCashEl.textContent = `$${cash.toLocaleString()}`;
   }
 
+  function openDialogue() {
+    if (activeCar || storyComplete) return;
+    const m = getActiveMission();
+    if (!m) return;
+    dialogueOpen = true;
+    resetJoystick();
+    dTitleEl.textContent = `${m.title} — Reward $${m.reward.toLocaleString()}`;
+    dLineEl.textContent = m.line;
+    dAcceptBtn.textContent = missionActive ? 'CONTINUE' : 'START MISSION';
+    dialogueBox.classList.add('open');
+  }
+
+  function closeDialogue() {
+    dialogueOpen = false;
+    dialogueBox.classList.remove('open');
+  }
+
+  dCloseBtn.addEventListener('click', closeDialogue);
+  dAcceptBtn.addEventListener('click', () => {
+    const m = getActiveMission();
+    if (!missionActive && m) {
+      missionActive = true;
+      pointIndex = 0;
+      missionTimer = m.timeLimit;
+      showBanner(`${m.title} STARTED!`);
+    }
+    closeDialogue();
+    syncMissionHUD();
+  });
+
+  talkBtn.addEventListener('click', (e) => { e.preventDefault(); openDialogue(); });
+
   function resetStory() {
-    missionIndex = 0; pointIndex = 0; missionTimer = STORY_MISSIONS[0].timeLimit;
+    missionIndex = 0; pointIndex = 0; missionActive = false;
+    missionTimer = STORY_MISSIONS[0].timeLimit;
     cash = 0; heat = 0; storyComplete = false;
     updateHeatHUD(); syncMissionHUD();
-    showBanner('ACT I STARTED — Head to the neon beacon');
+    showBanner('Story reset — talk to Rico to start Act I');
   }
   replayBtn.addEventListener('click', resetStory);
 
@@ -378,7 +493,7 @@
   fullMapCanvas.id = 'nv-fullmap-canvas'; fullMapCanvas.width = 420; fullMapCanvas.height = 420;
   const fullMapLegend = document.createElement('div');
   fullMapLegend.id = 'nv-fullmap-legend';
-  fullMapLegend.textContent = 'CYAN: You  |  PINK: Vice Coupe  |  ORANGE: Traffic  |  GOLD: Beacon';
+  fullMapLegend.textContent = 'CYAN: You  |  YELLOW: Rico NPC  |  PINK: Vice Coupe  |  ORANGE: Traffic';
   const fullMapClose = document.createElement('button');
   fullMapClose.id = 'nv-fullmap-close'; fullMapClose.textContent = 'CLOSE MAP';
   fullMapOverlay.appendChild(fullMapCanvas); fullMapOverlay.appendChild(fullMapLegend); fullMapOverlay.appendChild(fullMapClose);
@@ -412,14 +527,14 @@
     input.moveX = dx / maxJoyRadius; input.moveY = -dy / maxJoyRadius;
   }
 
-  joyBase.addEventListener('touchstart', (e) => { e.preventDefault(); if (fullMapOpen || joyTouchId !== null) return; const t = e.changedTouches[0]; joyTouchId = t.identifier; updateJoystickFromTouch(t); }, { passive: false });
+  joyBase.addEventListener('touchstart', (e) => { e.preventDefault(); if (fullMapOpen || dialogueOpen || joyTouchId !== null) return; const t = e.changedTouches[0]; joyTouchId = t.identifier; updateJoystickFromTouch(t); }, { passive: false });
   joyBase.addEventListener('touchmove', (e) => { e.preventDefault(); for (const t of e.changedTouches) { if (t.identifier === joyTouchId) { updateJoystickFromTouch(t); break; } } }, { passive: false });
   joyBase.addEventListener('touchend', (e) => { for (const t of e.changedTouches) { if (t.identifier === joyTouchId) resetJoystick(); } });
   joyBase.addEventListener('touchcancel', resetJoystick);
 
   let orbitTouchId = null, lastOrbitX = 0, lastOrbitY = 0;
-  renderer.domElement.addEventListener('touchstart', (e) => { if (fullMapOpen) return; for (const t of e.changedTouches) { if (orbitTouchId === null && t.identifier !== joyTouchId) { orbitTouchId = t.identifier; lastOrbitX = t.clientX; lastOrbitY = t.clientY; } } }, { passive: true });
-  renderer.domElement.addEventListener('touchmove', (e) => { if (fullMapOpen) return; for (const t of e.changedTouches) { if (t.identifier === orbitTouchId) { const dx = t.clientX - lastOrbitX, dy = t.clientY - lastOrbitY; lastOrbitX = t.clientX; lastOrbitY = t.clientY; camYaw -= dx * 0.0065; camPitch = Math.max(0.08, Math.min(0.85, camPitch + dy * 0.004)); } } }, { passive: true });
+  renderer.domElement.addEventListener('touchstart', (e) => { if (fullMapOpen || dialogueOpen) return; for (const t of e.changedTouches) { if (orbitTouchId === null && t.identifier !== joyTouchId) { orbitTouchId = t.identifier; lastOrbitX = t.clientX; lastOrbitY = t.clientY; } } }, { passive: true });
+  renderer.domElement.addEventListener('touchmove', (e) => { if (fullMapOpen || dialogueOpen) return; for (const t of e.changedTouches) { if (t.identifier === orbitTouchId) { const dx = t.clientX - lastOrbitX, dy = t.clientY - lastOrbitY; lastOrbitX = t.clientX; lastOrbitY = t.clientY; camYaw -= dx * 0.0065; camPitch = Math.max(0.08, Math.min(0.85, camPitch + dy * 0.004)); } } }, { passive: true });
   renderer.domElement.addEventListener('touchend', (e) => { for (const t of e.changedTouches) { if (t.identifier === orbitTouchId) orbitTouchId = null; } });
 
   function findNearestCar() {
@@ -430,7 +545,7 @@
   }
 
   function toggleCar() {
-    if (exitCooldown > 0) return;
+    if (exitCooldown > 0 || dialogueOpen) return;
     if (activeCar) {
       const exitPos = window.NeonViceCars.getExitPosition(activeCar, THREE);
       player.position.set(exitPos.x, 0, exitPos.z);
@@ -446,7 +561,11 @@
   const keys = {};
   window.addEventListener('keydown', (e) => {
     keys[e.code] = true;
-    if (e.code === 'KeyF' || e.code === 'KeyE') toggleCar();
+    if (e.code === 'KeyF' || e.code === 'KeyE') {
+      const nearNpc = Math.hypot(player.position.x - npcPos.x, player.position.z - npcPos.z) <= talkRadius;
+      if (!activeCar && nearNpc && !dialogueOpen) openDialogue();
+      else toggleCar();
+    }
     if (e.code === 'KeyM') (fullMapOpen ? closeFullMap() : openFullMap());
     if (e.code === 'KeyT') cycleClockMode();
     if (e.code === 'Space') setBrake(true);
@@ -454,7 +573,7 @@
   window.addEventListener('keyup', (e) => { keys[e.code] = false; if (e.code === 'Space') setBrake(false); });
 
   function readCombinedInput() {
-    if (fullMapOpen) return { moveX: 0, moveY: 0, brake: false };
+    if (fullMapOpen || dialogueOpen) return { moveX: 0, moveY: 0, brake: false };
     let mx = input.moveX, my = input.moveY;
     if (keys['KeyW'] || keys['ArrowUp']) my = 1;
     if (keys['KeyS'] || keys['ArrowDown']) my = -1;
@@ -465,19 +584,40 @@
 
   function updateMission(dt) {
     const target = getCurrentTarget(), mission = getActiveMission();
-    if (!target || !mission || storyComplete) { beaconGroup.visible = false; syncMissionHUD(); return; }
-    beaconGroup.visible = true; beaconGroup.position.set(target.x, 0, target.z); beaconRing.rotation.z += dt * 1.4;
+    if (!target || !mission || !missionActive || storyComplete) {
+      beaconGroup.visible = false;
+      syncMissionHUD();
+      return;
+    }
+    beaconGroup.visible = true;
+    beaconGroup.position.set(target.x, 0, target.z);
+    beaconRing.rotation.z += dt * 1.4;
+
     missionTimer -= dt;
-    if (missionTimer <= 0) { pointIndex = 0; missionTimer = mission.timeLimit; showBanner(`Time up! Retrying ${mission.title}`); }
+    if (missionTimer <= 0) {
+      pointIndex = 0;
+      missionTimer = mission.timeLimit;
+      showBanner(`Time up! Talk to Rico to retry ${mission.title}`);
+      missionActive = false;
+      syncMissionHUD();
+      return;
+    }
+
     const pos = activeCar ? activeCar.mesh.position : player.position;
     if (Math.hypot(pos.x - target.x, pos.z - target.z) <= mission.radius) {
-      if (pointIndex + 1 < mission.points.length) { pointIndex += 1; showBanner(`Checkpoint ${pointIndex + 1}/${mission.points.length} cleared!`); }
-      else {
+      if (pointIndex + 1 < mission.points.length) {
+        pointIndex += 1;
+        showBanner(`Checkpoint ${pointIndex + 1}/${mission.points.length} cleared!`);
+      } else {
         cash += mission.reward;
+        missionActive = false;
         if (missionIndex + 1 < STORY_MISSIONS.length) {
           missionIndex += 1; pointIndex = 0; missionTimer = STORY_MISSIONS[missionIndex].timeLimit;
-          showBanner(`${mission.title} Complete! +$${mission.reward}`);
-        } else { storyComplete = true; showBanner(`STORY COMPLETE! Cash: $${cash.toLocaleString()}`, 4500); }
+          showBanner(`${mission.title} Done! +$${mission.reward} — Talk to Rico for next act.`);
+        } else {
+          storyComplete = true;
+          showBanner(`STORY COMPLETE! Cash: $${cash.toLocaleString()}`, 4500);
+        }
       }
     }
     syncMissionHUD();
@@ -496,7 +636,7 @@
     const dusk = Math.exp(-Math.pow((Math.sin(angle)) / 0.38, 2)) * (1 - daylight * 0.55);
     const night = Math.max(0, 1 - daylight);
     const skyCol = skyNight.clone().lerp(skyDay, daylight).lerp(skyDusk, dusk * 0.65);
-    scene.background.copy(skyCol); fog.color.copy(skyCol); fog.density = 0.0018 + night * 0.0022;
+    scene.background.copy(skyCol); fog.color.copy(skyCol); fog.density = 0.0014 + night * 0.0018;
     hemiLight.intensity = 0.55 + daylight * 1.15 + dusk * 0.25;
     sunLight.intensity = 0.25 + daylight * 1.85 + dusk * 0.55;
     sunLight.color.setHex(dusk > 0.35 ? 0xffa06a : 0xfff5e0);
@@ -526,8 +666,15 @@
       ctx.fillStyle = '#fb8500';
       for (const ai of window.NeonViceTraffic.list) {
         const [ax, az] = toMap(ai.mesh.position.x, ai.mesh.position.z);
-        ctx.fillRect(ax - 1.6, az - 1.6, 3.2, 3.2);
+        ctx.fillRect(ax - 1.8, az - 1.8, 3.6, 3.6);
       }
+    }
+
+    // Rico NPC marker
+    if (!storyComplete) {
+      const [nx, nz] = toMap(npcPos.x, npcPos.z);
+      ctx.fillStyle = '#ffe680';
+      ctx.beginPath(); ctx.arc(nx, nz, circular ? 3.8 : 6.5, 0, Math.PI * 2); ctx.fill();
     }
 
     if (carsReady && window.NeonViceCars.list) {
@@ -562,12 +709,17 @@
 
   const clock = new THREE.Clock();
   updateHeatHUD();
-  setStatus('Round 8: Living AI Traffic & Heat active.');
+  syncMissionHUD();
+  setStatus('Round 9: Talk to Rico (gold NPC) to start.');
 
   function animate() {
     requestAnimationFrame(animate);
     const dt = Math.min(clock.getDelta(), 0.05);
     if (exitCooldown > 0) exitCooldown -= dt;
+
+    // Bob NPC diamond marker
+    npcMarker.position.y = 2.55 + Math.sin(clock.elapsedTime * 3.5) * 0.22;
+    npcMarker.rotation.y += dt * 1.8;
 
     if (heat > 0) {
       heatDecayTimer += dt;
@@ -580,12 +732,11 @@
     const currentInput = readCombinedInput();
 
     if (activeCar) {
+      talkBtn.classList.remove('visible');
       if (carsReady) window.NeonViceCars.update(dt, currentInput, activeCar, resolveCircleCollisions);
       if (trafficReady) {
         window.NeonViceTraffic.update(dt, activeCar, resolveCircleCollisions, () => {
-          heat = Math.min(3, heat + 1);
-          heatDecayTimer = 0;
-          updateHeatHUD();
+          heat = Math.min(3, heat + 1); heatDecayTimer = 0; updateHeatHUD();
           showBanner(`Traffic crash! Heat ${'★'.repeat(heat)}`);
         });
       }
@@ -610,6 +761,14 @@
         player.position.z += (moveVecZ / Math.max(1, mag)) * walkSpeed * dt;
         resolveCircleCollisions(player.position, 0.55);
         player.rotation.y = Math.atan2(moveVecX, moveVecZ);
+      }
+
+      const npcDist = Math.hypot(player.position.x - npcPos.x, player.position.z - npcPos.z);
+      if (npcDist <= talkRadius && !storyComplete) {
+        talkBtn.textContent = missionActive ? 'TALK TO RICO' : 'START STORY (RICO)';
+        talkBtn.classList.add('visible');
+      } else {
+        talkBtn.classList.remove('visible');
       }
 
       const { car, dist } = findNearestCar();
