@@ -1,6 +1,6 @@
 // main.js - Full replacement for Neon Vice Round 3
-// Features: Swipe-to-orbit camera, single virtual joystick for walk + drive,
-//           clean Enter/Exit toggle with 0.45s cooldown, cars.js status check.
+// Features: City + Player + Cars wired cleanly, single joystick walk/drive,
+//           swipe-to-orbit camera, 0.45s enter/exit cooldown, #status check.
 
 (function () {
   const statusEl = document.getElementById('status');
@@ -17,13 +17,13 @@
   // --- Scene, Camera, Renderer ---
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x0b0e1a);
-  scene.fog = new THREE.FogExp2(0x0b0e1a, 0.012);
+  scene.fog = new THREE.FogExp2(0x0b0e1a, 0.0085);
 
   const camera = new THREE.PerspectiveCamera(
     65,
     window.innerWidth / window.innerHeight,
     0.1,
-    300
+    360
   );
 
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -34,27 +34,26 @@
   document.body.appendChild(renderer.domElement);
 
   // --- Lighting ---
-  const hemiLight = new THREE.HemisphereLight(0x88b0ff, 0x221133, 1.0);
+  const hemiLight = new THREE.HemisphereLight(0x99ccff, 0x221133, 1.05);
   scene.add(hemiLight);
 
-  const dirLight = new THREE.DirectionalLight(0xfff0dd, 1.2);
-  dirLight.position.set(20, 40, 20);
+  const dirLight = new THREE.DirectionalLight(0xfff0dd, 1.15);
+  dirLight.position.set(24, 48, 22);
   scene.add(dirLight);
 
-  // --- Load City & Player (if present from Steps 1-2) ---
+  // --- Load City ---
   if (window.NeonViceCity && typeof window.NeonViceCity.init === 'function') {
     window.NeonViceCity.init(scene, THREE);
   } else {
-    // Minimal fallback ground grid if city.js isn't attached
     const grid = new THREE.GridHelper(200, 50, 0x00f5d4, 0x2a2f4f);
     scene.add(grid);
   }
 
+  // --- Load Player ---
   let player;
   if (window.NeonVicePlayer && typeof window.NeonVicePlayer.init === 'function') {
     player = window.NeonVicePlayer.init(scene, THREE);
   } else {
-    // Minimal fallback player capsule/box
     player = new THREE.Mesh(
       new THREE.BoxGeometry(0.8, 1.7, 0.6),
       new THREE.MeshStandardMaterial({ color: 0x00f5d4, roughness: 0.4 })
@@ -75,7 +74,7 @@
 
   // --- State ---
   let activeCar = null;
-  let exitCooldown = 0; // seconds before Enter/Exit can trigger again
+  let exitCooldown = 0;
   const enterRadius = 4.8;
   const walkSpeed = 9.0;
 
@@ -84,11 +83,8 @@
   let camPitch = 0.28;
   let camDist = 7.5;
 
-  // Input state (shared joystick for walk + drive)
-  const input = {
-    moveX: 0, // -1 (left) to +1 (right)
-    moveY: 0  // -1 (down/reverse) to +1 (up/forward)
-  };
+  // Shared joystick input
+  const input = { moveX: 0, moveY: 0 };
 
   // --- UI: Single Virtual Joystick + Enter/Exit Button ---
   const uiStyle = document.createElement('style');
@@ -177,7 +173,7 @@
 
     joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
     input.moveX = dx / maxJoyRadius;
-    input.moveY = -dy / maxJoyRadius; // up on screen = +1 forward
+    input.moveY = -dy / maxJoyRadius;
   }
 
   joyBase.addEventListener('touchstart', (e) => {
@@ -205,7 +201,7 @@
   });
   joyBase.addEventListener('touchcancel', resetJoystick);
 
-  // Right-side screen swipe to orbit camera
+  // Swipe to orbit camera
   let orbitTouchId = null;
   let lastOrbitX = 0;
   let lastOrbitY = 0;
@@ -240,7 +236,6 @@
     }
   });
 
-  // --- Helper: Find nearest car ---
   function findNearestCar() {
     if (!carsReady || !window.NeonViceCars.list) return { car: null, dist: Infinity };
     let best = null;
@@ -255,14 +250,12 @@
     return { car: best, dist: bestDist };
   }
 
-  // --- Enter / Exit Toggle ---
   function toggleCar() {
     if (exitCooldown > 0) return;
 
     if (activeCar) {
-      // Exit car
       const exitPos = window.NeonViceCars.getExitPosition(activeCar, THREE);
-      player.position.set(exitPos.x, 0.85, exitPos.z);
+      player.position.set(exitPos.x, 0, exitPos.z);
       player.visible = true;
       activeCar = null;
       exitCooldown = 0.45;
@@ -285,7 +278,7 @@
     toggleCar();
   });
 
-  // Optional desktop keyboard fallback for quick testing
+  // Optional desktop keyboard fallback
   const keys = {};
   window.addEventListener('keydown', (e) => {
     keys[e.code] = true;
@@ -305,14 +298,12 @@
     return { moveX: mx, moveY: my };
   }
 
-  // --- Resize Handler ---
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
 
-  // --- Main Loop ---
   const clock = new THREE.Clock();
 
   function animate() {
@@ -324,19 +315,15 @@
     const currentInput = readCombinedInput();
 
     if (activeCar) {
-      // Driving mode: same joystick drives the car
       if (carsReady) {
         window.NeonViceCars.update(dt, currentInput, activeCar);
       }
 
-      // Keep hidden player synced to car position
       player.position.copy(activeCar.mesh.position);
 
-      // Show Exit button
       carBtn.textContent = 'EXIT';
       carBtn.classList.add('visible');
 
-      // Chase camera behind the car
       const carYaw = activeCar.mesh.rotation.y;
       const chaseDist = 9.5;
       const chaseHeight = 4.2;
@@ -351,7 +338,6 @@
         activeCar.mesh.position.z
       );
     } else {
-      // Walking mode
       if (carsReady) {
         window.NeonViceCars.update(dt, { moveX: 0, moveY: 0 }, null);
       }
@@ -373,7 +359,6 @@
         player.rotation.y = Math.atan2(nx, nz);
       }
 
-      // Show Enter button only when close to a car
       const { car, dist } = findNearestCar();
       if (car && dist <= enterRadius) {
         carBtn.textContent = `ENTER ${car.name.toUpperCase()}`;
@@ -382,13 +367,12 @@
         carBtn.classList.remove('visible');
       }
 
-      // Orbit camera around player
       const camX = player.position.x + Math.sin(camYaw) * Math.cos(camPitch) * camDist;
-      const camY = player.position.y + Math.sin(camPitch) * camDist + 1.4;
+      const camY = player.position.y + Math.sin(camPitch) * camDist + 1.6;
       const camZ = player.position.z + Math.cos(camYaw) * Math.cos(camPitch) * camDist;
 
       camera.position.lerp(new THREE.Vector3(camX, camY, camZ), 0.18);
-      camera.lookAt(player.position.x, player.position.y + 1.0, player.position.z);
+      camera.lookAt(player.position.x, player.position.y + 1.2, player.position.z);
     }
 
     renderer.render(scene, camera);
