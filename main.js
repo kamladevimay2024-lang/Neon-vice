@@ -1,6 +1,6 @@
-// main.js - Full replacement for Neon Vice Round 6
-// Supports expanded ~920x920 city grid, dynamic Day/Night, collisions,
-// radar minimap & full-screen city map.
+// main.js - Full replacement for Neon Vice Round 7 (Story Missions)
+// Adds: 4-mission story arc, cash HUD, countdown timer, 3D beacon ring,
+//       waypoint direction on radar + full map, story completion & replay.
 
 (function () {
   const statusEl = document.getElementById('status');
@@ -116,10 +116,68 @@
   if (window.NeonViceCars && typeof window.NeonViceCars.init === 'function') {
     window.NeonViceCars.init(scene, THREE);
     carsReady = true;
-    setStatus('Round 6: Mega City (9x larger) ready.');
-  } else {
-    setStatus('WARNING: cars.js not loaded or missing init().');
   }
+
+  // --- Story Missions Definition ---
+  const STORY_MISSIONS = [
+    {
+      id: 1,
+      title: 'Act I: Neon Pickup',
+      brief: 'Hop in the Vice Coupe and hit the north boulevard drop.',
+      reward: 1500,
+      timeLimit: 75,
+      radius: 11,
+      points: [{ x: 0, z: -150 }]
+    },
+    {
+      id: 2,
+      title: 'Act II: Beachfront Dash',
+      brief: 'Cut east to the beachfront strip before the clock runs out.',
+      reward: 2500,
+      timeLimit: 65,
+      radius: 12,
+      points: [{ x: 150, z: 0 }]
+    },
+    {
+      id: 3,
+      title: 'Act III: Grid Run',
+      brief: 'Clear both avenue checkpoints across west & south Vice.',
+      reward: 4000,
+      timeLimit: 95,
+      radius: 12,
+      points: [
+        { x: -300, z: -150 },
+        { x: -150, z: 300 }
+      ]
+    },
+    {
+      id: 4,
+      title: 'Act IV: Bay Escape',
+      brief: 'Reach the Ocean Cruiser bay to lock in your escape.',
+      reward: 7500,
+      timeLimit: 80,
+      radius: 16,
+      points: [{ x: 245, z: 22 }]
+    }
+  ];
+
+  // 3D Beacon Ring + Pillar
+  const beaconGroup = new THREE.Group();
+  const beaconRing = new THREE.Mesh(
+    new THREE.RingGeometry(7.2, 9.6, 32),
+    new THREE.MeshBasicMaterial({ color: 0xffbe0b, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
+  );
+  beaconRing.rotation.x = -Math.PI * 0.5;
+  beaconRing.position.y = 0.25;
+  beaconGroup.add(beaconRing);
+
+  const beaconPillar = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.1, 1.1, 65, 12, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0x00f5d4, transparent: true, opacity: 0.16, side: THREE.DoubleSide })
+  );
+  beaconPillar.position.y = 32.5;
+  beaconGroup.add(beaconPillar);
+  scene.add(beaconGroup);
 
   // --- State ---
   let activeCar = null;
@@ -127,6 +185,13 @@
   let fullMapOpen = false;
   const enterRadius = 4.8;
   const walkSpeed = 9.0;
+
+  let missionIndex = 0;
+  let pointIndex = 0;
+  let missionTimer = STORY_MISSIONS[0].timeLimit;
+  let cash = 0;
+  let storyComplete = false;
+  let bannerTimeout = null;
 
   let timeOfDay = 15.5;
   let timePaused = false;
@@ -146,15 +211,77 @@
       top: 46px;
       left: 10px;
       z-index: 35;
-      padding: 6px 11px;
+      padding: 5px 10px;
       border-radius: 8px;
       border: 1px solid rgba(255, 230, 128, 0.7);
-      background: rgba(10, 14, 26, 0.72);
+      background: rgba(10, 14, 26, 0.78);
       color: #ffe680;
       font: bold 12px monospace;
       cursor: pointer;
       touch-action: manipulation;
     }
+    #nv-mission-card {
+      position: fixed;
+      top: 82px;
+      left: 10px;
+      max-width: 228px;
+      z-index: 32;
+      padding: 8px 11px;
+      border-radius: 10px;
+      border: 1px solid rgba(0, 245, 212, 0.55);
+      background: rgba(10, 14, 26, 0.82);
+      color: #f8fafc;
+      font: 12px/1.35 sans-serif;
+      pointer-events: none;
+    }
+    #nv-mission-title {
+      color: #00f5d4;
+      font-weight: bold;
+      font-size: 12px;
+      margin-bottom: 2px;
+    }
+    #nv-mission-meta {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 5px;
+      font: bold 11px monospace;
+      color: #ffbe0b;
+    }
+    #nv-banner {
+      position: fixed;
+      left: 50%;
+      top: 22%;
+      transform: translate(-50%, -50%);
+      z-index: 50;
+      padding: 12px 20px;
+      border-radius: 12px;
+      border: 2px solid #ffbe0b;
+      background: rgba(13, 16, 32, 0.92);
+      color: #ffe680;
+      font: bold 15px sans-serif;
+      text-align: center;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.25s ease;
+    }
+    #nv-banner.show { opacity: 1; }
+    #nv-replay-btn {
+      position: fixed;
+      left: 50%;
+      top: 32%;
+      transform: translate(-50%, -50%);
+      z-index: 55;
+      padding: 11px 22px;
+      border-radius: 10px;
+      border: 2px solid #00f5d4;
+      background: #10182b;
+      color: #00f5d4;
+      font: bold 13px sans-serif;
+      display: none;
+      touch-action: manipulation;
+    }
+    #nv-replay-btn.visible { display: block; }
     #nv-joy-base {
       position: fixed;
       left: 22px;
@@ -278,6 +405,80 @@
   `;
   document.head.appendChild(uiStyle);
 
+  // Mission Card HUD
+  const missionCard = document.createElement('div');
+  missionCard.id = 'nv-mission-card';
+  missionCard.innerHTML = `
+    <div id="nv-mission-title"></div>
+    <div id="nv-mission-brief"></div>
+    <div id="nv-mission-meta">
+      <span id="nv-mission-timer">00s</span>
+      <span id="nv-mission-cash">$0</span>
+    </div>
+  `;
+  document.body.appendChild(missionCard);
+  const mTitleEl = document.getElementById('nv-mission-title');
+  const mBriefEl = document.getElementById('nv-mission-brief');
+  const mTimerEl = document.getElementById('nv-mission-timer');
+  const mCashEl = document.getElementById('nv-mission-cash');
+
+  const bannerEl = document.createElement('div');
+  bannerEl.id = 'nv-banner';
+  document.body.appendChild(bannerEl);
+
+  const replayBtn = document.createElement('button');
+  replayBtn.id = 'nv-replay-btn';
+  replayBtn.textContent = 'REPLAY STORY';
+  document.body.appendChild(replayBtn);
+
+  function showBanner(text, duration = 2400) {
+    bannerEl.textContent = text;
+    bannerEl.classList.add('show');
+    clearTimeout(bannerTimeout);
+    bannerTimeout = setTimeout(() => bannerEl.classList.remove('show'), duration);
+  }
+
+  function getActiveMission() {
+    return STORY_MISSIONS[missionIndex] || null;
+  }
+
+  function getCurrentTarget() {
+    const m = getActiveMission();
+    if (!m || storyComplete) return null;
+    return m.points[pointIndex] || null;
+  }
+
+  function syncMissionHUD() {
+    if (storyComplete) {
+      mTitleEl.textContent = 'Story Complete!';
+      mBriefEl.textContent = 'You own Neon Vice. Free-roam or replay.';
+      mTimerEl.textContent = 'DONE';
+      replayBtn.classList.add('visible');
+    } else {
+      const m = getActiveMission();
+      const totalPts = m.points.length;
+      const stepLabel = totalPts > 1 ? ` (${pointIndex + 1}/${totalPts})` : '';
+      mTitleEl.textContent = `${m.title}${stepLabel}`;
+      mBriefEl.textContent = m.brief;
+      mTimerEl.textContent = `${Math.max(0, Math.ceil(missionTimer))}s`;
+      replayBtn.classList.remove('visible');
+    }
+    mCashEl.textContent = `$${cash.toLocaleString()}`;
+  }
+
+  function resetStory() {
+    missionIndex = 0;
+    pointIndex = 0;
+    missionTimer = STORY_MISSIONS[0].timeLimit;
+    cash = 0;
+    storyComplete = false;
+    syncMissionHUD();
+    showBanner('ACT I STARTED — Head to the neon beacon');
+  }
+
+  replayBtn.addEventListener('click', resetStory);
+
+  // Clock toggle
   const clockBtn = document.createElement('button');
   clockBtn.id = 'nv-clock-btn';
   clockBtn.textContent = '15:30 DAY';
@@ -293,6 +494,7 @@
   }
   clockBtn.addEventListener('click', (e) => { e.stopPropagation(); cycleClockMode(); });
 
+  // Joystick
   const joyBase = document.createElement('div');
   joyBase.id = 'nv-joy-base';
   const joyKnob = document.createElement('div');
@@ -330,7 +532,7 @@
   fullMapCanvas.height = 420;
   const fullMapLegend = document.createElement('div');
   fullMapLegend.id = 'nv-fullmap-legend';
-  fullMapLegend.textContent = 'CYAN: You  |  PINK: Vice Coupe  |  GOLD: Ocean Cruiser';
+  fullMapLegend.textContent = 'CYAN: You  |  PINK: Vice Coupe  |  GOLD: Beacon / Cruiser';
   const fullMapClose = document.createElement('button');
   fullMapClose.id = 'nv-fullmap-close';
   fullMapClose.textContent = 'CLOSE MAP';
@@ -474,7 +676,7 @@
         player.visible = false;
         exitCooldown = 0.45;
         resetJoystick();
-        setStatus(`Driving ${car.name} — explore the 9x city!`);
+        setStatus(`Driving ${car.name} — follow the beacon.`);
       }
     }
   }
@@ -502,6 +704,52 @@
     if (keys['KeyA'] || keys['ArrowLeft']) mx = -1;
     if (keys['KeyD'] || keys['ArrowRight']) mx = 1;
     return { moveX: mx, moveY: my, brake: input.brake };
+  }
+
+  function updateMission(dt) {
+    const target = getCurrentTarget();
+    const mission = getActiveMission();
+
+    if (!target || !mission || storyComplete) {
+      beaconGroup.visible = false;
+      syncMissionHUD();
+      return;
+    }
+
+    beaconGroup.visible = true;
+    beaconGroup.position.set(target.x, 0, target.z);
+    beaconRing.rotation.z += dt * 1.4;
+
+    missionTimer -= dt;
+    if (missionTimer <= 0) {
+      // Soft retry on timeout so mobile play stays fun
+      pointIndex = 0;
+      missionTimer = mission.timeLimit;
+      showBanner(`Time up! Retrying ${mission.title}`);
+    }
+
+    const pos = activeCar ? activeCar.mesh.position : player.position;
+    const dist = Math.hypot(pos.x - target.x, pos.z - target.z);
+
+    if (dist <= mission.radius) {
+      if (pointIndex + 1 < mission.points.length) {
+        pointIndex += 1;
+        showBanner(`Checkpoint ${pointIndex + 1}/${mission.points.length} cleared!`);
+      } else {
+        cash += mission.reward;
+        if (missionIndex + 1 < STORY_MISSIONS.length) {
+          missionIndex += 1;
+          pointIndex = 0;
+          missionTimer = STORY_MISSIONS[missionIndex].timeLimit;
+          showBanner(`${mission.title} Complete! +$${mission.reward}`);
+        } else {
+          storyComplete = true;
+          showBanner(`STORY COMPLETE! Total Cash: $${cash.toLocaleString()}`, 4500);
+        }
+      }
+    }
+
+    syncMissionHUD();
   }
 
   function updateDayNight(dt) {
@@ -557,39 +805,59 @@
       return [w * 0.5 + (wx - centerX) * scale, h * 0.5 + (wz - centerZ) * scale];
     }
 
-    // Ocean bay
     ctx.fillStyle = '#0a4f78';
     const [wx, wz] = toMap(cityWater.x - cityWater.w * 0.5, cityWater.z - cityWater.d * 0.5);
     ctx.fillRect(wx, wz, cityWater.w * scale, cityWater.d * scale);
 
-    // Road grid
     ctx.fillStyle = '#252b3f';
     for (const r of cityRoads) {
       const [rx, rz] = toMap(r.x - r.w * 0.5, r.z - r.d * 0.5);
       ctx.fillRect(rx, rz, r.w * scale, r.d * scale);
     }
 
-    // Buildings
     ctx.fillStyle = '#47306b';
     for (const c of cityColliders) {
       const [bx, bz] = toMap(c.x - c.halfW, c.z - c.halfD);
       ctx.fillRect(bx, bz, Math.max(1.5, c.w * scale), Math.max(1.5, c.d * scale));
     }
 
-    // Vehicles
     if (carsReady && window.NeonViceCars.list) {
       for (const car of window.NeonViceCars.list) {
         const [mx, mz] = toMap(car.mesh.position.x, car.mesh.position.z);
         ctx.fillStyle = car.id === 'vice_coupe' ? '#ff2a85' : '#ffbe0b';
         ctx.beginPath();
-        ctx.arc(mx, mz, circular ? 3.8 : 6.5, 0, Math.PI * 2);
+        ctx.arc(mx, mz, circular ? 3.5 : 6, 0, Math.PI * 2);
         ctx.fill();
       }
     }
 
-    // Player / Active Car Arrow
+    // Active Mission Beacon
+    const target = getCurrentTarget();
     const px = activeCar ? activeCar.mesh.position.x : player.position.x;
     const pz = activeCar ? activeCar.mesh.position.z : player.position.z;
+
+    if (target) {
+      const [tx, tz] = toMap(target.x, target.z);
+      ctx.strokeStyle = '#ffbe0b';
+      ctx.lineWidth = circular ? 2 : 3;
+      ctx.beginPath();
+      ctx.arc(tx, tz, circular ? 6 : 11, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Edge pointer on radar so you always know which way to turn
+      if (circular) {
+        const ang = Math.atan2(target.z - pz, target.x - px);
+        const rad = w * 0.5 - 9;
+        const ex = w * 0.5 + Math.cos(ang) * rad;
+        const ey = h * 0.5 + Math.sin(ang) * rad;
+        ctx.fillStyle = '#ffbe0b';
+        ctx.beginPath();
+        ctx.arc(ex, ey, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Player / Car Arrow
     const [arrowX, arrowY] = toMap(px, pz);
     const yaw = activeCar ? activeCar.mesh.rotation.y : player.rotation.y;
 
@@ -626,6 +894,8 @@
   });
 
   const clock = new THREE.Clock();
+  setStatus('Round 7: Story Mode active.');
+  showBanner('ACT I: Hop in the Vice Coupe & head to the beacon');
 
   function animate() {
     requestAnimationFrame(animate);
@@ -633,6 +903,7 @@
 
     if (exitCooldown > 0) exitCooldown -= dt;
     updateDayNight(dt);
+    updateMission(dt);
 
     const currentInput = readCombinedInput();
 
