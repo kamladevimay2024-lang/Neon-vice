@@ -1,5 +1,5 @@
-// traffic.js - Full replacement for Neon Vice Round 11
-// Adds: Automatic night headlight beams on AI traffic + articulated human NPCs.
+// traffic.js - Full replacement for Neon Vice Round 12
+// Fixes: Replaced ugly cone beams with soft low-profile ground light pools.
 
 window.NeonViceTraffic = (function () {
   const list = [];
@@ -86,13 +86,13 @@ window.NeonViceTraffic = (function () {
     const wheelGeo = new THREE.CylinderGeometry(0.38, 0.38, 0.3, 10);
     wheelGeo.rotateZ(Math.PI * 0.5);
     const wheelMat = new THREE.MeshBasicMaterial({ color: 0x16181d });
-    const hlMat = new THREE.MeshBasicMaterial({ color: 0xfff3c4 });
+    const hlMat = new THREE.MeshBasicMaterial({ color: 0xfff8dc });
     const tlMat = new THREE.MeshBasicMaterial({ color: 0xff1e42 });
-    const beamMat = new THREE.MeshBasicMaterial({
-      color: 0xfff4c2, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide
+    const poolMat = new THREE.MeshBasicMaterial({
+      color: 0xfff3c4, transparent: true, opacity: 0, depthWrite: false
     });
 
-    const beams = [];
+    const lightPools = [];
     for (const s of [-1, 1]) {
       const w = new THREE.Mesh(wheelGeo, wheelMat);
       w.position.set(s * 1.06, 0.38, 1.3);
@@ -101,22 +101,23 @@ window.NeonViceTraffic = (function () {
       w2.position.z = -1.3;
       carGroup.add(w2);
 
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.18, 0.12), hlMat);
-      hl.position.set(s * 0.66, 0.68, 2.14);
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.14, 0.1), hlMat);
+      hl.position.set(s * 0.66, 0.66, 2.12);
       carGroup.add(hl);
 
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(2.2, 10, 10, 1, true), beamMat.clone());
-      cone.rotation.x = Math.PI * 0.5;
-      cone.position.set(s * 0.66, 0.68, 7.1);
-      carGroup.add(cone);
-      beams.push(cone);
+      const pool = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 5.0), poolMat.clone());
+      pool.rotation.x = -Math.PI * 0.5;
+      pool.position.set(s * 0.66, 0.05, 4.7);
+      pool.visible = false;
+      carGroup.add(pool);
+      lightPools.push(pool);
     }
 
     const tl = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.18, 0.12), tlMat);
     tl.position.set(0, 0.68, -2.14);
     carGroup.add(tl);
 
-    return { carGroup, beams };
+    return { carGroup, lightPools };
   }
 
   function init(scene, THREE) {
@@ -137,7 +138,7 @@ window.NeonViceTraffic = (function () {
     ];
 
     guaranteedSpawns.forEach((sp, i) => {
-      const { carGroup, beams } = buildTrafficCarMesh(THREE, sp.color);
+      const { carGroup, lightPools } = buildTrafficCarMesh(THREE, sp.color);
       if (sp.axis === 'NS') {
         carGroup.position.set(sp.lane + sp.laneOffset, 0, sp.z);
         carGroup.rotation.y = sp.dir > 0 ? 0 : Math.PI;
@@ -146,14 +147,14 @@ window.NeonViceTraffic = (function () {
         carGroup.rotation.y = sp.dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
       }
       group.add(carGroup);
-      list.push({ id: `ai_starter_${i}`, axis: sp.axis, dir: sp.dir, mesh: carGroup, beams, speed: sp.speed, radius: 2.1, hitCooldown: 0 });
+      list.push({ id: `ai_starter_${i}`, axis: sp.axis, dir: sp.dir, mesh: carGroup, lightPools, speed: sp.speed, radius: 2.1, hitCooldown: 0 });
     });
 
     for (let i = 0; i < 20; i++) {
       const axis = i % 2 === 0 ? 'NS' : 'EW';
       const dir = rand() > 0.5 ? 1 : -1;
       const color = carColors[i % carColors.length];
-      const { carGroup, beams } = buildTrafficCarMesh(THREE, color);
+      const { carGroup, lightPools } = buildTrafficCarMesh(THREE, color);
 
       if (axis === 'NS') {
         const lane = roadXCoords[Math.floor(rand() * roadXCoords.length)];
@@ -165,7 +166,7 @@ window.NeonViceTraffic = (function () {
         carGroup.rotation.y = dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
       }
       group.add(carGroup);
-      list.push({ id: `ai_${i}`, axis, dir, mesh: carGroup, beams, speed: 12 + rand() * 10, radius: 2.1, hitCooldown: 0 });
+      list.push({ id: `ai_${i}`, axis, dir, mesh: carGroup, lightPools, speed: 12 + rand() * 10, radius: 2.1, hitCooldown: 0 });
     }
 
     const shirtColors = [0xff2a85, 0x00f5d4, 0xffbe0b, 0x9b5de5, 0x38bdf8, 0xf8fafc];
@@ -200,11 +201,11 @@ window.NeonViceTraffic = (function () {
 
   function setNightFactor(nightFactor) {
     const nf = Math.max(0, Math.min(1, nightFactor));
-    const op = nf > 0.35 ? (nf - 0.35) * 0.35 : 0;
+    const op = nf > 0.3 ? (nf - 0.3) * 0.2 : 0;
     for (const ai of list) {
-      for (const cone of ai.beams || []) {
-        cone.material.opacity = op;
-        cone.visible = op > 0.01;
+      for (const pool of ai.lightPools || []) {
+        pool.material.opacity = op;
+        pool.visible = op > 0.01;
       }
     }
   }
