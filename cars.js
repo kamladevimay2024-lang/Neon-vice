@@ -1,84 +1,184 @@
-window.createCars = function (scene) {
-  const specs = [
-    { name: 'Vice Coupe', color: 0xff4da6, x: 0, z: 2, maxSpeed: 24 },
-    { name: 'Ocean Cruiser', color: 0x22e5ff, x: -12, z: -10, maxSpeed: 20 }
-  ];
+// cars.js - Full replacement for Neon Vice Round 3
+window.NeonViceCars = (function () {
+  const cars = [];
 
-  const cars = specs.map((spec) => {
+  function createCarMesh(THREE, spec) {
     const group = new THREE.Group();
 
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: spec.bodyColor,
+      roughness: 0.35,
+      metalness: 0.65
+    });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: spec.trimColor,
+      emissive: spec.trimColor,
+      emissiveIntensity: 0.55,
+      roughness: 0.25,
+      metalness: 0.5
+    });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0x0d1522,
+      roughness: 0.1,
+      metalness: 0.9
+    });
+    const headlightMat = new THREE.MeshBasicMaterial({ color: 0xfff3c4 });
+    const taillightMat = new THREE.MeshBasicMaterial({ color: 0xff1e42 });
+
+    // Main chassis (+Z is FRONT, -Z is BACK)
     const chassis = new THREE.Mesh(
-      new THREE.BoxGeometry(2.3, 0.9, 4.6),
-      new THREE.MeshStandardMaterial({ color: spec.color, roughness: 0.35 })
+      new THREE.BoxGeometry(spec.width, spec.height, spec.length),
+      bodyMat
     );
-    chassis.position.y = 0.85;
+    chassis.position.y = spec.height * 0.5 + 0.22;
     group.add(chassis);
 
+    // Cabin / windshield (shifted slightly toward -Z so hood reads clearly in +Z)
     const cabin = new THREE.Mesh(
-      new THREE.BoxGeometry(1.85, 0.65, 2.2),
-      new THREE.MeshStandardMaterial({ color: 0x161926, roughness: 0.2 })
+      new THREE.BoxGeometry(spec.width * 0.82, spec.height * 0.58, spec.length * 0.46),
+      glassMat
     );
-    cabin.position.set(0, 1.55, -0.2);
+    cabin.position.set(0, spec.height + 0.36, -spec.length * 0.08);
     group.add(cabin);
 
-    const wheelGeo = new THREE.CylinderGeometry(0.45, 0.45, 0.35, 12);
-    wheelGeo.rotateZ(Math.PI / 2);
-    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111111 });
+    // Hood / nose wedge accent at FRONT (+Z)
+    const hoodStripe = new THREE.Mesh(
+      new THREE.BoxGeometry(spec.width * 0.45, 0.08, spec.length * 0.36),
+      trimMat
+    );
+    hoodStripe.position.set(0, spec.height + 0.24, spec.length * 0.26);
+    group.add(hoodStripe);
 
-    [
-      [-1.2, 0.45, 1.45],
-      [1.2, 0.45, 1.45],
-      [-1.2, 0.45, -1.45],
-      [1.2, 0.45, -1.45]
-    ].forEach(([wx, wy, wz]) => {
-      const w = new THREE.Mesh(wheelGeo, wheelMat);
-      w.position.set(wx, wy, wz);
-      group.add(w);
-    });
+    // Front headlights (+Z)
+    for (const side of [-1, 1]) {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.18, 0.12), headlightMat);
+      hl.position.set(side * (spec.width * 0.34), spec.height * 0.55 + 0.15, spec.length * 0.5 + 0.04);
+      group.add(hl);
+    }
 
-    group.position.set(spec.x, 0, spec.z);
-    scene.add(group);
+    // Rear taillight bar (-Z)
+    const tailBar = new THREE.Mesh(new THREE.BoxGeometry(spec.width * 0.84, 0.16, 0.12), taillightMat);
+    tailBar.position.set(0, spec.height * 0.55 + 0.15, -spec.length * 0.5 - 0.04);
+    group.add(tailBar);
 
-    return {
-      name: spec.name,
-      mesh: group,
-      speed: 0,
-      maxSpeed: spec.maxSpeed
-    };
-  });
+    // Wheels (for land vehicles)
+    if (spec.hasWheels) {
+      const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.32, 14);
+      wheelGeo.rotateZ(Math.PI * 0.5);
+      const wheelMat = new THREE.MeshStandardMaterial({ color: 0x16181d, roughness: 0.85 });
 
-  return {
-    list: cars,
-    activeCar: null,
+      const xOff = spec.width * 0.5 + 0.06;
+      const zOff = spec.length * 0.32;
+      const wheelPositions = [
+        [-xOff, 0.42, zOff],
+        [xOff, 0.42, zOff],
+        [-xOff, 0.42, -zOff],
+        [xOff, 0.42, -zOff]
+      ];
+      for (const [wx, wy, wz] of wheelPositions) {
+        const w = new THREE.Mesh(wheelGeo, wheelMat);
+        w.position.set(wx, wy, wz);
+        group.add(w);
+      }
+    }
 
-    findNearby(pos, maxDist = 5.5) {
-      let best = null;
-      let bestDist = maxDist;
-      for (const car of this.list) {
-        const d = car.mesh.position.distanceTo(pos);
-        if (d < bestDist) {
-          best = car;
-          bestDist = d;
+    return group;
+  }
+
+  function init(scene, THREE) {
+    cars.length = 0;
+
+    const specs = [
+      {
+        id: 'vice_coupe',
+        name: 'Vice Coupe',
+        x: 0,
+        y: 0,
+        z: 9, // Directly ahead of player spawn at (0, 0, 0)
+        yaw: Math.PI, // Facing back toward player so headlights/hood are immediately obvious
+        width: 2.1,
+        height: 0.85,
+        length: 4.4,
+        maxSpeed: 28,
+        accel: 34,
+        turnRate: 2.3,
+        bodyColor: 0xff2a85,
+        trimColor: 0x00f5d4,
+        hasWheels: true
+      },
+      {
+        id: 'ocean_cruiser',
+        name: 'Ocean Cruiser',
+        x: 26,
+        y: -0.15,
+        z: 22,
+        yaw: 0,
+        width: 2.8,
+        height: 1.1,
+        length: 6.6,
+        maxSpeed: 22,
+        accel: 22,
+        turnRate: 1.5,
+        bodyColor: 0x1b4965,
+        trimColor: 0xffbe0b,
+        hasWheels: false
+      }
+    ];
+
+    for (const spec of specs) {
+      const mesh = createCarMesh(THREE, spec);
+      mesh.position.set(spec.x, spec.y, spec.z);
+      mesh.rotation.y = spec.yaw;
+      scene.add(mesh);
+
+      cars.push({
+        ...spec,
+        mesh,
+        speed: 0,
+        steerAngle: 0
+      });
+    }
+
+    window.__NVCARS_LOADED__ = true;
+    return cars;
+  }
+
+  function getExitPosition(car, THREE) {
+    // Place player beside left door; if blocked, fallback to right door
+    const candidates = [
+      new THREE.Vector3(-(car.width * 0.5 + 1.4), 0, 0),
+      new THREE.Vector3(car.width * 0.5 + 1.4, 0, 0)
+    ];
+    for (const localOffset of candidates) {
+      localOffset.applyAxisAngle(new THREE.Vector3(0, 1, 0), car.mesh.rotation.y);
+      return car.mesh.position.clone().add(localOffset);
+    }
+    return car.mesh.position.clone();
+  }
+
+  function update(dt, input, activeCar) {
+    for (const car of cars) {
+      const isDriven = activeCar && activeCar.id === car.id;
+
+      if (isDriven) {
+        // Joystick mapping: y > 0 = forward (+Z local), y < 0 = reverse/brake, x = steer
+        const throttle = input.moveY || 0;
+        const steer = input.moveX || 0;
+
+        if (Math.abs(throttle) > 0.04) {
+          car.speed += throttle * car.accel * dt;
+        } else {
+          car.speed *= Math.pow(0.15, dt);
         }
-      }
-      return best;
-    },
 
-    update(dt, throttle, turnInput) {
-      if (!this.activeCar) return;
-      const car = this.activeCar;
+        car.speed = Math.max(-car.maxSpeed * 0.45, Math.min(car.maxSpeed, car.speed));
 
-      if (Math.abs(throttle) > 0.05) {
-        car.speed += throttle * 28 * dt;
+        if (Math.abs(car.speed) > 0.35) {
+          const dir = car.speed >= 0 ? 1 : -1;
+          car.mesh.rotation.y -= steer * car.turnRate * dir * dt;
+        }
       } else {
-        car.speed *= Math.pow(0.25, dt);
-      }
-
-      car.speed = Math.max(-10, Math.min(car.maxSpeed, car.speed));
-
-      if (Math.abs(car.speed) > 0.4) {
-        const dir = car.speed >= 0 ? 1 : -1;
-        car.mesh.rotation.y -= turnInput * 2.1 * dir * dt;
+        car.speed *= Math.pow(0.08, dt);
       }
 
       const forwardX = Math.sin(car.mesh.rotation.y);
@@ -86,5 +186,7 @@ window.createCars = function (scene) {
       car.mesh.position.x += forwardX * car.speed * dt;
       car.mesh.position.z += forwardZ * car.speed * dt;
     }
-  };
-};
+  }
+
+  return { init, update, getExitPosition, list: cars };
+})();
