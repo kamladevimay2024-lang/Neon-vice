@@ -1,7 +1,7 @@
-// city.js - Full replacement for Neon Vice Round 18
-// Adds: Curved/angled ring roads & waterfront avenue, rooftop height metadata on colliders,
-//       getGroundHeight() and resolve3DCollisions() for aircraft vs building tops.
-// Preserves: Exact Round 17 lighting/textures, parking lot (X=27), gun shop, NVPD station.
+// city.js - Full replacement for Neon Vice Round 19
+// Upgrades: Real organic street layout — staggered avenues, S-curve boulevards,
+//           roundabouts with islands, and curved minimap ribbons (no concentric rings).
+// Preserves: Exact colliders, 3D roof clearance, parking lot (X=27), gun shop, NVPD station.
 
 window.NeonViceCity = (function () {
   const colliders = [];
@@ -132,6 +132,65 @@ window.NeonViceCity = (function () {
     bulb.position.set(x + dirX * 1.85, poleH - 0.14, z); group.add(bulb);
   }
 
+  function addRoadRibbon(THREE, group, points, width, roadMat, dashMat) {
+    const sampled = [];
+    for (let i = 0; i < points.length - 1; i++) {
+      const a = points[i], b = points[i + 1];
+      const dist = Math.hypot(b.x - a.x, b.z - a.z);
+      const steps = Math.max(1, Math.ceil(dist / 16));
+      for (let s = 0; s < steps; s++) {
+        const t = s / steps;
+        sampled.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+      }
+    }
+    sampled.push(points[points.length - 1]);
+    curvedRoads.push(sampled);
+
+    for (let i = 0; i < sampled.length - 1; i++) {
+      const p0 = sampled[i], p1 = sampled[i + 1];
+      const dx = p1.x - p0.x, dz = p1.z - p0.z;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.5) continue;
+      const angle = Math.atan2(dx, dz);
+      const seg = new THREE.Mesh(new THREE.PlaneGeometry(width, len + 1.4), roadMat);
+      seg.rotation.x = -Math.PI * 0.5;
+      seg.rotation.z = -angle;
+      seg.position.set((p0.x + p1.x) * 0.5, 0.015, (p0.z + p1.z) * 0.5);
+      group.add(seg);
+
+      if (dashMat && i % 2 === 0 && len > 6) {
+        const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.36, Math.min(7, len * 0.55)), dashMat);
+        dash.rotation.x = -Math.PI * 0.5;
+        dash.rotation.z = -angle;
+        dash.position.set((p0.x + p1.x) * 0.5, 0.028, (p0.z + p1.z) * 0.5);
+        group.add(dash);
+      }
+    }
+  }
+
+  function addRoundabout(THREE, group, cx, cz, outerR, innerR, roadMat, islandMat, trimMat) {
+    const ring = new THREE.Mesh(new THREE.RingGeometry(innerR, outerR, 32), roadMat);
+    ring.rotation.x = -Math.PI * 0.5;
+    ring.position.set(cx, 0.02, cz);
+    group.add(ring);
+
+    const island = new THREE.Mesh(new THREE.CylinderGeometry(innerR * 0.9, innerR, 0.45, 24), islandMat);
+    island.position.set(cx, 0.22, cz);
+    group.add(island);
+
+    const rim = new THREE.Mesh(new THREE.RingGeometry(innerR * 0.94, innerR * 1.04, 24), trimMat);
+    rim.rotation.x = -Math.PI * 0.5;
+    rim.position.set(cx, 0.46, cz);
+    group.add(rim);
+
+    const pts = [];
+    for (let i = 0; i <= 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      pts.push({ x: cx + Math.cos(a) * ((outerR + innerR) * 0.5), z: cz + Math.sin(a) * ((outerR + innerR) * 0.5) });
+    }
+    curvedRoads.push(pts);
+  }
+
   function getGroundHeight(x, z, currentY) {
     let highest = 0;
     for (const c of colliders) {
@@ -154,8 +213,7 @@ window.NeonViceCity = (function () {
     if (pos.z > bounds.maxZ - radius) { pos.z = bounds.maxZ - radius; hit = true; }
 
     for (const c of colliders) {
-      if (c.topY <= 1.2) continue; // Ignore low interior counters/props for aircraft
-      // If aircraft/entity is above the roof, allow landing/clearance
+      if (c.topY <= 1.2) continue;
       if (footY >= c.topY - 0.4) continue;
       if (headY <= (c.bottomY || 0)) continue;
 
@@ -217,10 +275,12 @@ window.NeonViceCity = (function () {
     const interMat = new THREE.MeshStandardMaterial({ color: 0x222738, roughness: 0.88, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 });
     const lineMat = new THREE.MeshBasicMaterial({ color: 0xffbe0b });
     const walkMat = new THREE.MeshStandardMaterial({ color: 0x2c3246, roughness: 0.82 });
+    const islandMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.78 });
     const lampPoleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.65, roughness: 0.4 });
     const lampBulbMat = new THREE.MeshBasicMaterial({ color: 0xfff1c4 });
     dynamicLights.lampBulbMaterials.push(lampBulbMat);
 
+    // Core avenues (kept for traffic & minimap compatibility)
     const zBreaks = [-430, ...roadZCoords, 430];
     for (const rx of roadXCoords) {
       roads.push({ x: rx, z: 0, w: roadWidth, d: 860 });
@@ -281,38 +341,41 @@ window.NeonViceCity = (function () {
       }
     }
 
-    // Organic ring / diagonal connectors so the city isn't just a rigid grid
-    const ringRadii = [195, 335];
-    for (const rad of ringRadii) {
-      const segCount = 36;
-      const pts = [];
-      for (let i = 0; i <= segCount; i++) {
-        const a = (i / segCount) * Math.PI * 2;
-        const px = Math.cos(a) * rad * 0.85 - 55;
-        const pz = Math.sin(a) * rad;
-        pts.push({ x: px, z: pz });
-        if (i > 0) {
-          const prev = pts[i - 1];
-          const dx = px - prev.x, dz = pz - prev.z;
-          const len = Math.hypot(dx, dz);
-          const ribbon = new THREE.Mesh(new THREE.PlaneGeometry(14, len + 1.2), roadMat);
-          ribbon.rotation.x = -Math.PI * 0.5;
-          ribbon.rotation.z = -Math.atan2(dx, dz);
-          ribbon.position.set((px + prev.x) * 0.5, 0.015, (pz + prev.z) * 0.5);
-          cityGroup.add(ribbon);
-        }
-      }
-      curvedRoads.push(pts);
+    // Organic S-curve boulevards + coastal scenic drive (no concentric rings)
+    const coastCurve = [];
+    for (let z = -390; z <= 390; z += 26) {
+      coastCurve.push({ x: 152 + Math.sin(z * 0.013) * 24, z });
     }
+    addRoadRibbon(THREE, cityGroup, coastCurve, 15, roadMat, lineMat);
 
-    // Diagonal parkway linking West-North to East-South
-    for (let t = -320; t <= 160; t += 18) {
-      const seg = new THREE.Mesh(new THREE.PlaneGeometry(14, 19), roadMat);
-      seg.rotation.x = -Math.PI * 0.5;
-      seg.rotation.z = -Math.PI * 0.25;
-      seg.position.set(t, 0.016, t * 0.85);
-      cityGroup.add(seg);
+    const uptownCurve = [];
+    for (let x = -400; x <= 160; x += 28) {
+      uptownCurve.push({ x, z: -225 + Math.cos(x * 0.012) * 34 });
     }
+    addRoadRibbon(THREE, cityGroup, uptownCurve, 14, roadMat, lineMat);
+
+    const harborBypass = [
+      { x: -340, z: 320 },
+      { x: -210, z: 245 },
+      { x: -75, z: 265 },
+      { x: 65, z: 185 },
+      { x: 158, z: 95 }
+    ];
+    addRoadRibbon(THREE, cityGroup, harborBypass, 14, roadMat, lineMat);
+
+    const westCut = [
+      { x: -360, z: -120 },
+      { x: -255, z: -45 },
+      { x: -165, z: 35 },
+      { x: -85, z: 118 }
+    ];
+    addRoadRibbon(THREE, cityGroup, westCut, 13, roadMat, null);
+
+    // Real traffic roundabouts with islands
+    const roundTrimMat = new THREE.MeshBasicMaterial({ color: 0x00f5d4 });
+    addRoundabout(THREE, cityGroup, -150, 0, 27, 11.5, roadMat, islandMat, roundTrimMat);
+    addRoundabout(THREE, cityGroup, 0, -150, 26, 11, roadMat, islandMat, roundTrimMat);
+    addRoundabout(THREE, cityGroup, -150, 150, 25, 10.5, roadMat, islandMat, roundTrimMat);
 
     // Shared street & landmark PointLights
     const streetLightCoords = [
@@ -440,7 +503,7 @@ window.NeonViceCity = (function () {
     const ocean = new THREE.Mesh(new THREE.PlaneGeometry(water.w, water.d), waterMat);
     ocean.rotation.x = -Math.PI * 0.5; ocean.position.set(water.x, -0.03, water.z); cityGroup.add(ocean);
 
-    // 4. Upgraded City Buildings with Roof Collision Heights
+    // 4. Upgraded City Buildings
     const bldgThemes = [
       { base: '#1d2340', trim: '#ff2a85', wins: ['#ffe699', '#ffd166', '#ff99c8'], roof: 0x161a30 },
       { base: '#261d45', trim: '#00f5d4', wins: ['#a0f0ed', '#ffe699', '#72efdd'], roof: 0x1c1533 },
@@ -520,6 +583,13 @@ window.NeonViceCity = (function () {
       return Math.abs(cx - zone.x) < zone.w * 0.5 + pad && Math.abs(cz - zone.z) < zone.d * 0.5 + pad;
     }
 
+    function nearRoundabout(cx, cz) {
+      for (const [rx, rz] of [[-150, 0], [0, -150], [-150, 150]]) {
+        if (Math.hypot(cx - rx, cz - rz) < 35) return true;
+      }
+      return false;
+    }
+
     const blockCentersX = [-375, -225, -75, 75];
     const blockCentersZ = [-375, -225, -75, 75, 225, 375];
     let bIdx = 0;
@@ -530,8 +600,10 @@ window.NeonViceCity = (function () {
         const maxH = distCenter < 180 ? 78 : distCenter < 300 ? 52 : 34;
         for (const ox of [-30, 30]) {
           for (const oz of [-30, 30]) {
-            const cx = bx + ox, cz = bz + oz;
+            const cx = bx + ox + (rand() - 0.5) * 8;
+            const cz = bz + oz + (rand() - 0.5) * 8;
             if (Math.abs(cx) < 38 && cz > -35 && cz < 55) continue;
+            if (nearRoundabout(cx, cz)) continue;
             if (overlapsZone(cx, cz, parkingLot, 28)) continue;
             if (overlapsZone(cx, cz, gunShop, 28)) continue;
             if (overlapsZone(cx, cz, policeStation, 32)) continue;
@@ -544,7 +616,7 @@ window.NeonViceCity = (function () {
 
     for (let z = -340; z <= 340; z += 110) {
       if (Math.abs(z - parkingLot.z) < 42) continue;
-      addBuilding(168, z + 38, 22, 24 + rand() * 20, 22, bIdx++);
+      addBuilding(186 + Math.sin(z * 0.013) * 14, z + 38, 22, 24 + rand() * 20, 22, bIdx++);
     }
 
     update(10);
