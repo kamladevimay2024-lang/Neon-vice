@@ -1,5 +1,6 @@
-// city.js - Full replacement for Neon Vice Round 16
-// Upgrades: Procedural window/facade textures, multi-tier setbacks, rooftop details (parapets, HVAC, water tanks, antennas), street-level podiums & awnings.
+// city.js - Full replacement for Neon Vice Round 17
+// Upgrades: Procedural window/facade textures, multi-tier setbacks, rooftop details,
+// street-level podiums & awnings, interior shop lights, streetlights, and building edge strips.
 // Preserves all exact coordinates, colliders, parking lot (X=27), gun shop interior, and police station.
 
 window.NeonViceCity = (function () {
@@ -13,6 +14,13 @@ window.NeonViceCity = (function () {
   const gunShop = { x: -34, z: 42, w: 22, h: 9, d: 18, counterX: -39, counterZ: 42 };
   const policeStation = { x: -64, z: -72, w: 32, h: 15, d: 24, doorX: -46, doorZ: -72 };
   const policeLot = { x: -26, z: -72, w: 24, d: 24 };
+
+  const dynamicLights = {
+    windowMaterials: [],
+    lampBulbMaterials: [],
+    stripMaterials: [],
+    pointLights: []
+  };
 
   let seed = 4219;
   function rand() {
@@ -40,7 +48,6 @@ window.NeonViceCity = (function () {
     return tex;
   }
 
-  // Generates a lightweight diffuse + emissive window-grid texture pair
   function makeBuildingTexturePair(THREE, baseColor, trimColor, winColors, cols, rows, localSeed) {
     let s = localSeed >>> 0;
     function r() {
@@ -57,14 +64,12 @@ window.NeonViceCity = (function () {
     emisCanvas.width = w; emisCanvas.height = h;
     const eCtx = emisCanvas.getContext('2d');
 
-    // Base facade
     dCtx.fillStyle = baseColor;
     dCtx.fillRect(0, 0, w, h);
 
     eCtx.fillStyle = '#000000';
     eCtx.fillRect(0, 0, w, h);
 
-    // Subtle vertical panel lines
     dCtx.fillStyle = 'rgba(0,0,0,0.18)';
     for (let x = 0; x < w; x += Math.floor(w / cols)) {
       dCtx.fillRect(x, 0, 2, h);
@@ -76,7 +81,6 @@ window.NeonViceCity = (function () {
     const padY = cellH * 0.24;
 
     for (let row = 0; row < rows; row++) {
-      // Concrete floor band
       dCtx.fillStyle = 'rgba(255,255,255,0.06)';
       dCtx.fillRect(0, row * cellH, w, 3);
       dCtx.fillStyle = 'rgba(0,0,0,0.22)';
@@ -88,36 +92,30 @@ window.NeonViceCity = (function () {
         const ww = cellW - padX * 2;
         const wh = cellH - padY * 2;
 
-        // Window frame recess
         dCtx.fillStyle = '#090d16';
         dCtx.fillRect(wx - 2, wy - 2, ww + 4, wh + 4);
 
         const roll = r();
-        if (roll < 0.34) {
-          // Lit window
+        if (roll < 0.42) {
           const color = winColors[Math.floor(r() * winColors.length)];
           dCtx.fillStyle = color;
           dCtx.fillRect(wx, wy, ww, wh);
           eCtx.fillStyle = color;
           eCtx.fillRect(wx, wy, ww, wh);
 
-          // Subtle mullion bar inside window
           dCtx.fillStyle = 'rgba(10,14,24,0.6)';
           dCtx.fillRect(wx + ww * 0.48, wy, Math.max(1, ww * 0.06), wh);
           eCtx.fillStyle = 'rgba(0,0,0,0.6)';
           eCtx.fillRect(wx + ww * 0.48, wy, Math.max(1, ww * 0.06), wh);
         } else {
-          // Dark reflective glass
           dCtx.fillStyle = r() < 0.5 ? '#121b2e' : '#18243b';
           dCtx.fillRect(wx, wy, ww, wh);
-          // Slight sky reflection streak
           dCtx.fillStyle = 'rgba(120,180,255,0.08)';
           dCtx.fillRect(wx, wy, ww * 0.45, wh);
         }
 
-        // Window sill highlight
         dCtx.fillStyle = trimColor;
-        dCtx.globalAlpha = 0.28;
+        dCtx.globalAlpha = 0.32;
         dCtx.fillRect(wx - 2, wy + wh + 1, ww + 4, 2);
         dCtx.globalAlpha = 1.0;
       }
@@ -144,9 +142,55 @@ window.NeonViceCity = (function () {
     return mesh;
   }
 
+  function addStreetLamp(THREE, group, x, z, dirX, bulbMat, poleMat) {
+    const poleH = 8.4;
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.2, poleH, 6), poleMat);
+    pole.position.set(x, poleH * 0.5, z);
+    group.add(pole);
+
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.16, 0.16), poleMat);
+    arm.position.set(x + dirX * 1.0, poleH, z);
+    group.add(arm);
+
+    const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.24, 0.45), bulbMat);
+    bulb.position.set(x + dirX * 1.85, poleH - 0.14, z);
+    group.add(bulb);
+  }
+
+  function update(timeOfDayHours) {
+    const hour = ((timeOfDayHours % 24) + 24) % 24;
+    // Smoothly ramp up lights around dusk (18:00-20:00) and off around dawn (6:00-7:30)
+    let nightFactor = 0.45;
+    if (hour >= 19 || hour < 6) {
+      nightFactor = 1.0;
+    } else if (hour >= 17.5 && hour < 19) {
+      nightFactor = 0.45 + ((hour - 17.5) / 1.5) * 0.55;
+    } else if (hour >= 6 && hour < 7.5) {
+      nightFactor = 1.0 - ((hour - 6) / 1.5) * 0.55;
+    }
+
+    for (const mat of dynamicLights.windowMaterials) {
+      mat.emissiveIntensity = 0.35 + nightFactor * 0.85;
+    }
+    for (const mat of dynamicLights.stripMaterials) {
+      mat.opacity = 0.55 + nightFactor * 0.45;
+    }
+    for (const item of dynamicLights.pointLights) {
+      if (item.alwaysOn) {
+        item.light.intensity = item.baseIntensity * (0.75 + nightFactor * 0.35);
+      } else {
+        item.light.intensity = item.baseIntensity * nightFactor;
+      }
+    }
+  }
+
   function init(scene, THREE) {
     colliders.length = 0;
     roads.length = 0;
+    dynamicLights.windowMaterials.length = 0;
+    dynamicLights.lampBulbMaterials.length = 0;
+    dynamicLights.stripMaterials.length = 0;
+    dynamicLights.pointLights.length = 0;
     seed = 4219;
 
     const cityGroup = new THREE.Group();
@@ -170,6 +214,10 @@ window.NeonViceCity = (function () {
     });
     const lineMat = new THREE.MeshBasicMaterial({ color: 0xffbe0b });
     const walkMat = new THREE.MeshStandardMaterial({ color: 0x2c3246, roughness: 0.82 });
+
+    const lampPoleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.65, roughness: 0.4 });
+    const lampBulbMat = new THREE.MeshBasicMaterial({ color: 0xfff1c4 });
+    dynamicLights.lampBulbMaterials.push(lampBulbMat);
 
     const zBreaks = [-430, ...roadZCoords, 430];
     for (const rx of roadXCoords) {
@@ -195,6 +243,13 @@ window.NeonViceCity = (function () {
             const sw = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.14, segLen), walkMat);
             sw.position.set(rx + side * (halfRoad + 1.7), 0.05, (segStart + segEnd) * 0.5);
             cityGroup.add(sw);
+
+            // Streetlights along main avenues (keep count clean for Android Chrome)
+            if (Math.abs(rx) <= 150) {
+              for (let lz = segStart + 18; lz < segEnd - 12; lz += 54) {
+                addStreetLamp(THREE, cityGroup, rx + side * (halfRoad + 2.5), lz, -side, lampBulbMat, lampPoleMat);
+              }
+            }
           }
         }
       }
@@ -233,7 +288,23 @@ window.NeonViceCity = (function () {
       }
     }
 
-    // 1. Parking Lot completely off-road (X=18..36, Z=5..31) with parallel vertical stalls
+    // Shared street & landmark PointLights (budgeted for mobile WebGL)
+    const streetLightCoords = [
+      { x: 0, z: 0, color: 0xffe4a3, intensity: 2.2, dist: 55, alwaysOn: false },
+      { x: 0, z: 150, color: 0xffe4a3, intensity: 2.0, dist: 52, alwaysOn: false },
+      { x: 0, z: -150, color: 0xffe4a3, intensity: 2.0, dist: 52, alwaysOn: false },
+      { x: -150, z: 0, color: 0xffe4a3, intensity: 2.0, dist: 52, alwaysOn: false },
+      { x: 150, z: 0, color: 0xffe4a3, intensity: 2.0, dist: 52, alwaysOn: false },
+      { x: parkingLot.x, z: parkingLot.z, color: 0x67e8f9, intensity: 2.1, dist: 42, alwaysOn: false }
+    ];
+    for (const cfg of streetLightCoords) {
+      const pl = new THREE.PointLight(cfg.color, cfg.intensity, cfg.dist, 1.5);
+      pl.position.set(cfg.x, 9.5, cfg.z);
+      cityGroup.add(pl);
+      dynamicLights.pointLights.push({ light: pl, baseIntensity: cfg.intensity, alwaysOn: cfg.alwaysOn });
+    }
+
+    // 1. Parking Lot completely off-road (X=18..36, Z=5..31)
     const lotMat = new THREE.MeshStandardMaterial({ color: 0x252b3d, roughness: 0.9 });
     const lotPad = new THREE.Mesh(new THREE.PlaneGeometry(parkingLot.w, parkingLot.d), lotMat);
     lotPad.rotation.x = -Math.PI * 0.5;
@@ -256,7 +327,7 @@ window.NeonViceCity = (function () {
     lotSign.position.set(parkingLot.x + parkingLot.w * 0.5, 3.8, parkingLot.z);
     cityGroup.add(lotSign);
 
-    // 2. Walk-In 3D Gun Shop Interior
+    // 2. Walk-In 3D Gun Shop Interior + Interior Lights
     const wallMat = new THREE.MeshStandardMaterial({ color: 0x2b171d, roughness: 0.72, metalness: 0.25 });
     const innerFloorMat = new THREE.MeshStandardMaterial({ color: 0x1a1d29, roughness: 0.6 });
     const roofMat = new THREE.MeshStandardMaterial({ color: 0x190d12, roughness: 0.8 });
@@ -272,7 +343,19 @@ window.NeonViceCity = (function () {
     gunRoof.position.set(gx, gh + 0.35, gz);
     cityGroup.add(gunRoof);
 
-    // Gun Shop roof trim & overhang awning
+    // Interior ceiling light panels
+    const shopPanelMat = new THREE.MeshBasicMaterial({ color: 0xfff3d1 });
+    for (const offsetZ of [-4.2, 4.2]) {
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(6.5, 0.16, 1.1), shopPanelMat);
+      panel.position.set(gx - 1.2, gh - 0.18, gz + offsetZ);
+      cityGroup.add(panel);
+    }
+
+    const gunShopLight = new THREE.PointLight(0xffdca8, 3.6, 26, 1.4);
+    gunShopLight.position.set(gx, gh - 1.6, gz);
+    cityGroup.add(gunShopLight);
+    dynamicLights.pointLights.push({ light: gunShopLight, baseIntensity: 3.6, alwaysOn: true });
+
     const gunNeonTrim = new THREE.Mesh(new THREE.BoxGeometry(gw + 1.1, 0.28, gd + 1.1), new THREE.MeshBasicMaterial({ color: 0xff2a4b }));
     gunNeonTrim.position.set(gx, gh + 0.75, gz);
     cityGroup.add(gunNeonTrim);
@@ -334,7 +417,7 @@ window.NeonViceCity = (function () {
     clerk.position.set(gunShop.counterX - 1.4, 0, gunShop.counterZ);
     cityGroup.add(clerk);
 
-    // 3. Police Station + Cop Lot
+    // 3. Police Station + Cop Lot + Entrance Lighting
     const copLotPad = new THREE.Mesh(new THREE.PlaneGeometry(policeLot.w, policeLot.d), lotMat);
     copLotPad.rotation.x = -Math.PI * 0.5;
     copLotPad.position.set(policeLot.x, 0.02, policeLot.z);
@@ -345,17 +428,17 @@ window.NeonViceCity = (function () {
       map: pdTexPair.map,
       emissive: 0xffffff,
       emissiveMap: pdTexPair.emissiveMap,
-      emissiveIntensity: 0.45,
+      emissiveIntensity: 0.75,
       roughness: 0.55,
       metalness: 0.3
     });
+    dynamicLights.windowMaterials.push(pdMat);
     const pdRoofMat = new THREE.MeshStandardMaterial({ color: 0x0f1a2e, roughness: 0.78 });
 
     addSolidBox(THREE, cityGroup, policeStation.x, policeStation.h * 0.5, policeStation.z, policeStation.w, policeStation.h, policeStation.d,
       [pdMat, pdMat, pdRoofMat, pdRoofMat, pdMat, pdMat]
     );
 
-    // NVPD parapet, blue trim & front awning
     const pdTrim = new THREE.Mesh(new THREE.BoxGeometry(policeStation.w + 0.9, 0.5, policeStation.d + 0.9), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
     pdTrim.position.set(policeStation.x, policeStation.h + 0.25, policeStation.z);
     cityGroup.add(pdTrim);
@@ -363,6 +446,11 @@ window.NeonViceCity = (function () {
     const pdAwning = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.35, 11), new THREE.MeshStandardMaterial({ color: 0x0c1b33, roughness: 0.6 }));
     pdAwning.position.set(policeStation.x + policeStation.w * 0.5 + 1.4, 4.4, policeStation.z);
     cityGroup.add(pdAwning);
+
+    const pdDoorLight = new THREE.PointLight(0x38bdf8, 3.0, 28, 1.4);
+    pdDoorLight.position.set(policeStation.doorX + 2, 4.2, policeStation.doorZ);
+    cityGroup.add(pdDoorLight);
+    dynamicLights.pointLights.push({ light: pdDoorLight, baseIntensity: 3.0, alwaysOn: true });
 
     const pdSign = new THREE.Mesh(
       new THREE.PlaneGeometry(15, 3.6),
@@ -395,7 +483,7 @@ window.NeonViceCity = (function () {
     ocean.position.set(water.x, -0.03, water.z);
     cityGroup.add(ocean);
 
-    // 4. Upgraded City Buildings with Procedural Window Textures & Rooftop Architecture
+    // 4. Upgraded City Buildings with Window Grids, Corner Light Strips & Rooftops
     const bldgThemes = [
       { base: '#1d2340', trim: '#ff2a85', wins: ['#ffe699', '#ffd166', '#ff99c8'], roof: 0x161a30 },
       { base: '#261d45', trim: '#00f5d4', wins: ['#a0f0ed', '#ffe699', '#72efdd'], roof: 0x1c1533 },
@@ -405,58 +493,68 @@ window.NeonViceCity = (function () {
 
     const facadeMats = bldgThemes.map((t, i) => {
       const pair = makeBuildingTexturePair(THREE, t.base, t.trim, t.wins, 4, 8, 1200 + i * 337);
-      return new THREE.MeshStandardMaterial({
+      const mat = new THREE.MeshStandardMaterial({
         map: pair.map,
         emissive: 0xffffff,
         emissiveMap: pair.emissiveMap,
-        emissiveIntensity: 0.42,
+        emissiveIntensity: 0.75,
         roughness: 0.62,
         metalness: 0.25
       });
+      dynamicLights.windowMaterials.push(mat);
+      return mat;
     });
 
     const roofMats = bldgThemes.map(t => new THREE.MeshStandardMaterial({ color: t.roof, roughness: 0.85, metalness: 0.12 }));
     const podiumMat = new THREE.MeshStandardMaterial({ color: 0x181d2c, roughness: 0.78, metalness: 0.2 });
     const hvacMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.7, metalness: 0.35 });
     const tankMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.65, metalness: 0.4 });
-    const trimMats = [
-      new THREE.MeshBasicMaterial({ color: 0xff2a85 }),
-      new THREE.MeshBasicMaterial({ color: 0x00f5d4 }),
-      new THREE.MeshBasicMaterial({ color: 0xffbe0b }),
-      new THREE.MeshBasicMaterial({ color: 0x9b5de5 })
+    const stripMats = [
+      new THREE.MeshBasicMaterial({ color: 0xff2a85, transparent: true, opacity: 0.85 }),
+      new THREE.MeshBasicMaterial({ color: 0x00f5d4, transparent: true, opacity: 0.85 }),
+      new THREE.MeshBasicMaterial({ color: 0xffbe0b, transparent: true, opacity: 0.85 }),
+      new THREE.MeshBasicMaterial({ color: 0x9b5de5, transparent: true, opacity: 0.85 })
     ];
+    dynamicLights.stripMaterials.push(...stripMats);
     const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff2a4b });
 
     function addBuilding(x, z, w, h, d, idx) {
       const tIdx = idx % bldgThemes.length;
       const sideMat = facadeMats[tIdx];
       const topMat = roofMats[tIdx];
-      const trimMat = trimMats[tIdx];
+      const stripMat = stripMats[tIdx];
 
-      // Main collider + textured body (top/bottom use roofMat, 4 sides use window texture)
       addSolidBox(THREE, cityGroup, x, h * 0.5, z, w, h, d, [sideMat, sideMat, topMat, topMat, sideMat, sideMat]);
 
-      // Street-level podium / lobby base for visual grounding
+      // Street-level podium & lit storefront band
       const baseH = Math.min(4.2, h * 0.22);
       const podium = new THREE.Mesh(new THREE.BoxGeometry(w + 0.7, baseH, d + 0.7), podiumMat);
       podium.position.set(x, baseH * 0.5, z);
       cityGroup.add(podium);
 
-      // Ground-floor awning trim
-      const awning = new THREE.Mesh(new THREE.BoxGeometry(w + 1.1, 0.28, d + 1.1), trimMat);
+      const awning = new THREE.Mesh(new THREE.BoxGeometry(w + 1.1, 0.28, d + 1.1), stripMat);
       awning.position.set(x, baseH + 0.14, z);
       cityGroup.add(awning);
+
+      // Vertical building edge light strips on two corners
+      const cornerStripGeo = new THREE.BoxGeometry(0.24, h - baseH, 0.24);
+      const s1 = new THREE.Mesh(cornerStripGeo, stripMat);
+      s1.position.set(x + w * 0.5 + 0.1, baseH + (h - baseH) * 0.5, z + d * 0.5 + 0.1);
+      cityGroup.add(s1);
+
+      const s2 = new THREE.Mesh(cornerStripGeo, stripMat);
+      s2.position.set(x - w * 0.5 - 0.1, baseH + (h - baseH) * 0.5, z - d * 0.5 - 0.1);
+      cityGroup.add(s2);
 
       // Roof parapet ledge + neon rim
       const parapet = new THREE.Mesh(new THREE.BoxGeometry(w + 0.9, 0.85, d + 0.9), topMat);
       parapet.position.set(x, h + 0.4, z);
       cityGroup.add(parapet);
 
-      const trim = new THREE.Mesh(new THREE.BoxGeometry(w + 1.15, 0.35, d + 1.15), trimMat);
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(w + 1.15, 0.35, d + 1.15), stripMat);
       trim.position.set(x, h + 0.88, z);
       cityGroup.add(trim);
 
-      // Taller buildings get an upper setback tier
       let topY = h + 0.85;
       if (h > 36) {
         const tierW = w * 0.68;
@@ -469,14 +567,13 @@ window.NeonViceCity = (function () {
         tier.position.set(x, topY + tierH * 0.5, z);
         cityGroup.add(tier);
 
-        const tierTrim = new THREE.Mesh(new THREE.BoxGeometry(tierW + 0.5, 0.3, tierD + 0.5), trimMat);
+        const tierTrim = new THREE.Mesh(new THREE.BoxGeometry(tierW + 0.5, 0.3, tierD + 0.5), stripMat);
         tierTrim.position.set(x, topY + tierH + 0.15, z);
         cityGroup.add(tierTrim);
 
         topY += tierH + 0.3;
       }
 
-      // Rooftop mechanical details (HVAC box, water tank, or antenna mast)
       const detailRoll = rand();
       const ac = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.8, 2.4), hvacMat);
       ac.position.set(x - w * 0.16, topY + 0.9, z - d * 0.12);
@@ -530,10 +627,12 @@ window.NeonViceCity = (function () {
       addBuilding(168, z + 38, 22, 24 + rand() * 20, 22, bIdx++);
     }
 
+    update(10); // Default 10:00 AM baseline
+
     scene.add(cityGroup);
     window.__NVCITY_LOADED__ = true;
     return cityGroup;
   }
 
-  return { init, colliders, bounds, roads, water, npcCurbSpawn, parkingLot, gunShop, policeStation, policeLot };
+  return { init, update, colliders, bounds, roads, water, npcCurbSpawn, parkingLot, gunShop, policeStation, policeLot };
 })();
