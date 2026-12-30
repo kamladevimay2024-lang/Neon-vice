@@ -23,7 +23,7 @@
       z-index: 30;
       color: #00f5d4;
       font: 12px monospace;
-      background: rgba(0, 0, 0, 0.85);
+      background: rgba(0, 0, 0, 0.88);
       padding: 6px 10px;
       border-radius: 6px;
       max-width: calc(100vw - 20px);
@@ -55,11 +55,17 @@
     });
   </script>
 
-  <script src="https://unpkg.com/three@0.160.0/build/three.min.js" onload="window.__NV_STATUS__('Three.js loaded')" onerror="window.__NV_STATUS__('ERR: Failed to load Three.js', true)"></script>
+  <script src="https://unpkg.com/three@0.160.0/build/three.min.js" onload="window.__NV_STATUS__('Three.js loaded')"></script>
+  <script src="cars.js?t=20261230" onload="window.__NV_STATUS__('cars.js loaded')"></script>
+  <script src="player.js?t=20261230" onload="window.__NV_STATUS__('player.js loaded')"></script>
+  <script src="traffic.js?t=20261230" onload="window.__NV_STATUS__('traffic.js loaded')"></script>
 
-  <script src="cars.js?v=19" onload="window.__NV_STATUS__('cars.js loaded')"></script>
-  <script src="player.js?v=19" onload="window.__NV_STATUS__('player.js loaded')"></script>
-  <script src="traffic.js?v=19" onload="window.__NV_STATUS__('traffic.js loaded')"></script>
-  <script type="module" src="main.js?v=19"></script>
+  <script type="module">
+    const v = Date.now();
+    window.__NV_STATUS__('Importing main.js...');
+    import(`./main.js?v=${v}`).catch((err) => {
+      window.__NV_STATUS__('IMPORT ERR: ' + (err && err.message ? err.message : String(err)), true);
+    });
+  </script>
 </body>
 </html>
