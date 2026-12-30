@@ -1,7 +1,7 @@
-// cars.js - Full replacement for Neon Vice Round 16
-// Upgrades: Slip-angle drift physics, speed-sensitive steering, chassis pitch/roll,
-// front wheel steering pivots, wheel spin, brake/reverse tail glow, and impact impulses.
-// Preserves exact Round 15 spawns, parking lot placement, police cars, and API.
+// cars.js - Full replacement for Neon Vice Round 17
+// Fix: Removed invalid emissive properties from MeshBasicMaterial taillights.
+// Keeps: Slip-angle drift physics, speed-sensitive steering, chassis pitch/roll,
+//        front wheel steering pivots, wheel spin, brake/reverse tail glow, and impact impulses.
 
 window.NeonViceCars = (function () {
   const cars = [];
@@ -20,13 +20,8 @@ window.NeonViceCars = (function () {
     });
     const glassMat = new THREE.MeshStandardMaterial({ color: 0x0d1522, roughness: 0.1, metalness: 0.9 });
     const headlightMat = new THREE.MeshBasicMaterial({ color: 0xfff8dc });
-    const taillightMat = new THREE.MeshBasicMaterial({
-      color: 0xff1e42,
-      emissive: 0xff1e42,
-      emissiveIntensity: 0.5
-    });
+    const taillightMat = new THREE.MeshBasicMaterial({ color: 0xff1e42 });
 
-    // Body pivot allows pitch (accel/brake) and roll (cornering) without disturbing wheels
     const bodyPivot = new THREE.Group();
     bodyPivot.position.y = 0.42;
     group.add(bodyPivot);
@@ -82,6 +77,8 @@ window.NeonViceCars = (function () {
     const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.32, 14);
     wheelGeo.rotateZ(Math.PI * 0.5);
     const wheelMat = new THREE.MeshStandardMaterial({ color: 0x16181d, roughness: 0.85 });
+    const hubGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.34, 8);
+    hubGeo.rotateZ(Math.PI * 0.5);
     const rimMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.8, roughness: 0.3 });
 
     const xOff = spec.width * 0.5 + 0.06;
@@ -103,7 +100,7 @@ window.NeonViceCars = (function () {
       const tire = new THREE.Mesh(wheelGeo, wheelMat);
       pivot.add(tire);
 
-      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.34, 8).rotateZ(Math.PI * 0.5), rimMat);
+      const hub = new THREE.Mesh(hubGeo, rimMat);
       pivot.add(hub);
 
       group.add(pivot);
@@ -131,10 +128,8 @@ window.NeonViceCars = (function () {
     lastImpact = 0;
 
     const specs = [
-      // Side-by-side inside X=18..36 lot, facing north (yaw = 0) completely parallel to road
       { id: 'vice_coupe', name: 'Vice Coupe', x: 24.5, y: 0, z: 18, yaw: 0, width: 2.1, height: 0.85, length: 4.4, maxSpeed: 38, accel: 46, turnRate: 2.65, grip: 5.8, driftGrip: 2.2, radius: 2.15, bodyColor: 0xff2a85, trimColor: 0x00f5d4, isPolice: false },
       { id: 'ocean_cruiser', name: 'Ocean Cruiser', x: 29.5, y: 0.02, z: 18, yaw: 0, width: 2.7, height: 1.05, length: 5.8, maxSpeed: 31, accel: 34, turnRate: 1.95, grip: 4.6, driftGrip: 1.8, radius: 2.8, bodyColor: 0x1b4965, trimColor: 0xffbe0b, isPolice: false },
-      // NVPD Police Station Lot
       { id: 'cop_1', name: 'NVPD Cruiser', x: -26, y: 0, z: -68, yaw: 0, width: 2.15, height: 0.9, length: 4.6, maxSpeed: 36, accel: 42, turnRate: 2.5, grip: 5.4, driftGrip: 2.0, radius: 2.2, bodyColor: 0x0f172a, trimColor: 0xf8fafc, isPolice: true },
       { id: 'cop_2', name: 'NVPD Interceptor', x: -26, y: 0, z: -76, yaw: Math.PI, width: 2.15, height: 0.9, length: 4.6, maxSpeed: 39, accel: 45, turnRate: 2.55, grip: 5.6, driftGrip: 2.1, radius: 2.2, bodyColor: 0x0f172a, trimColor: 0xf8fafc, isPolice: true }
     ];
@@ -251,21 +246,17 @@ window.NeonViceCars = (function () {
 
       if (isDriven) {
         if (braking) {
-          // Handbrake/drift scrub: slows forward momentum faster while letting tail swing
           car.speed *= Math.pow(0.28, safeDt);
         } else if (Math.abs(throttle) > 0.04) {
-          // Torque curve tapers gently near top speed for punchy launch feel
           const speedRatio = Math.abs(car.speed) / car.maxSpeed;
           const torqueFactor = throttle > 0 ? Math.max(0.32, 1.0 - speedRatio * 0.58) : 0.85;
           car.speed += throttle * car.accel * torqueFactor * safeDt;
         } else {
-          // Natural rolling resistance
           car.speed *= Math.pow(0.42, safeDt);
         }
 
         car.speed = Math.max(-car.maxSpeed * 0.45, Math.min(car.maxSpeed, car.speed));
 
-        // Speed-sensitive steering (crisp at low speed, stable at top speed)
         const speedNorm = Math.min(1, Math.abs(car.speed) / 14);
         const speedSteerScale = 0.65 + (1 - speedNorm * 0.32) * 0.45;
         const dirSign = car.speed >= -0.2 ? 1 : -1;
@@ -278,7 +269,6 @@ window.NeonViceCars = (function () {
           car.mesh.rotation.y += yawRate * safeDt;
         }
 
-        // Slip-angle lateral grip: velocity direction chases nose heading smoothly
         const activeGrip = braking ? car.driftGrip : car.grip;
         const yawDelta = shortestAngleDiff(car.mesh.rotation.y, car.velYaw);
         car.velYaw += yawDelta * Math.min(1, activeGrip * safeDt);
@@ -288,7 +278,6 @@ window.NeonViceCars = (function () {
         car.velYaw += shortestAngleDiff(car.mesh.rotation.y, car.velYaw) * Math.min(1, 6 * safeDt);
       }
 
-      // Move along velocity vector (gives authentic cornering & drift arc)
       const prevX = car.mesh.position.x;
       const prevZ = car.mesh.position.z;
       car.mesh.position.x += Math.sin(car.velYaw) * car.speed * safeDt;
@@ -310,7 +299,6 @@ window.NeonViceCars = (function () {
         }
       }
 
-      // Chassis pitch (accel squat / brake dive) & roll (lateral slip)
       const accelRate = (car.speed - prevSpeed) / Math.max(0.001, safeDt);
       const slipAngle = shortestAngleDiff(car.mesh.rotation.y, car.velYaw);
       const targetPitch = Math.max(-0.08, Math.min(0.07, -accelRate * 0.0045 - (braking ? 0.04 : 0)));
@@ -324,7 +312,6 @@ window.NeonViceCars = (function () {
         car.bodyPivot.rotation.z = car.roll;
       }
 
-      // Front wheel steering pivots & wheel spin
       for (const pivot of car.frontPivots || []) {
         pivot.rotation.y = car.steerAngle;
       }
@@ -333,21 +320,14 @@ window.NeonViceCars = (function () {
         wheel.rotation.x = car.wheelSpin;
       }
 
-      // Brake & reverse taillight glow
       if (car.taillightMat) {
         const isReversing = isDriven && throttle < -0.05 && car.speed < 0.5;
         if (isReversing) {
           car.taillightMat.color.setHex(0xf8fafc);
-          car.taillightMat.emissive.setHex(0xe2e8f0);
-          car.taillightMat.emissiveIntensity = 1.1;
         } else if (braking || (isDriven && throttle < -0.1 && car.speed > 1.5)) {
           car.taillightMat.color.setHex(0xff002b);
-          car.taillightMat.emissive.setHex(0xff002b);
-          car.taillightMat.emissiveIntensity = 1.4;
         } else {
           car.taillightMat.color.setHex(0xff1e42);
-          car.taillightMat.emissive.setHex(0xff1e42);
-          car.taillightMat.emissiveIntensity = 0.45;
         }
       }
     }
