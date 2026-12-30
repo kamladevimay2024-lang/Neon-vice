@@ -34,7 +34,6 @@ window.NeonViceCars = (function () {
     const tireMat = new THREE.MeshStandardMaterial({ color: 0x121418, roughness: 0.88 });
     const rimMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.85, roughness: 0.25 });
 
-    // Sculpted tank + seat + fairing
     const tank = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.36, 1.25), bodyMat);
     tank.position.set(0, 0.56, 0.28);
     bodyPivot.add(tank);
@@ -53,7 +52,6 @@ window.NeonViceCars = (function () {
     tail.rotation.x = -0.2;
     bodyPivot.add(tail);
 
-    // Forks & handlebars
     const fork = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.95, 6), rimMat);
     fork.position.set(0, 0.38, 1.12);
     fork.rotation.x = -0.32;
@@ -84,6 +82,7 @@ window.NeonViceCars = (function () {
       bodyPivot,
       frontPivots: [frontW.pivot],
       spinWheels: [frontW.tire, rearW.tire],
+      wheelRadius: 0.36,
       trimMat,
       headlights: [hl],
       tailBar,
@@ -178,7 +177,7 @@ window.NeonViceCars = (function () {
       if (front) frontPivots.push(w.pivot);
     }
 
-    return { group, bodyPivot, frontPivots, spinWheels, trimMat, headlights, tailBar, taillightMat, lightPools, sirenLeft, sirenRight, rotors: null };
+    return { group, bodyPivot, frontPivots, spinWheels, wheelRadius: 0.42, trimMat, headlights, tailBar, taillightMat, lightPools, sirenLeft, sirenRight, rotors: null };
   }
 
   function createHeliMesh(THREE, spec) {
@@ -236,7 +235,7 @@ window.NeonViceCars = (function () {
     tailBar.position.set(0, -0.2, -2.35);
     bodyPivot.add(tailBar);
 
-    return { group, bodyPivot, frontPivots: [], spinWheels: [], trimMat, headlights: [], tailBar, taillightMat: tailBar.material, lightPools: [], rotors: { mainRotor, tailRotor } };
+    return { group, bodyPivot, frontPivots: [], spinWheels: [], wheelRadius: 0.42, trimMat, headlights: [], tailBar, taillightMat: tailBar.material, lightPools: [], rotors: { mainRotor, tailRotor } };
   }
 
   function createPlaneMesh(THREE, spec) {
@@ -296,7 +295,7 @@ window.NeonViceCars = (function () {
     tailBar.position.set(0, -0.1, -3.85);
     bodyPivot.add(tailBar);
 
-    return { group, bodyPivot, frontPivots: [], spinWheels, trimMat, headlights: [], tailBar, taillightMat: tailBar.material, lightPools: [], rotors: { mainRotor: propGroup, tailRotor: null } };
+    return { group, bodyPivot, frontPivots: [], spinWheels, wheelRadius: 0.42, trimMat, headlights: [], tailBar, taillightMat: tailBar.material, lightPools: [], rotors: { mainRotor: propGroup, tailRotor: null } };
   }
 
   function createBoatMesh(THREE, spec) {
@@ -349,7 +348,7 @@ window.NeonViceCars = (function () {
     tailBar.position.set(0, 0.9, -3.65);
     bodyPivot.add(tailBar);
 
-    return { group, bodyPivot, frontPivots: [], spinWheels: [], trimMat, headlights: [], tailBar, taillightMat: tailBar.material, lightPools: [], rotors: null };
+    return { group, bodyPivot, frontPivots: [], spinWheels: [], wheelRadius: 0.42, trimMat, headlights: [], tailBar, taillightMat: tailBar.material, lightPools: [], rotors: null };
   }
 
   function init(scene, THREE) {
@@ -357,18 +356,13 @@ window.NeonViceCars = (function () {
     lastImpact = 0;
 
     const specs = [
-      // Bikes & Cars (Parking Lot + Main Strip)
       { id: 'neon_bike', type: 'bike', name: 'Neon Bike', x: 21.5, y: 0, z: 18, yaw: 0, width: 1.1, height: 1.0, length: 2.6, maxSpeed: 44, accel: 56, turnRate: 3.3, grip: 7.2, driftGrip: 3.1, radius: 1.45, bodyColor: 0x00f5d4, trimColor: 0xff2a85, isPolice: false },
       { id: 'vice_coupe', type: 'car', name: 'Vice Coupe', x: 25.5, y: 0, z: 18, yaw: 0, width: 2.1, height: 0.85, length: 4.4, maxSpeed: 38, accel: 46, turnRate: 2.65, grip: 5.8, driftGrip: 2.2, radius: 2.15, bodyColor: 0xff2a85, trimColor: 0x00f5d4, isPolice: false },
       { id: 'ocean_cruiser', type: 'car', name: 'Ocean Cruiser', x: 30.5, y: 0.02, z: 18, yaw: 0, width: 2.7, height: 1.05, length: 5.8, maxSpeed: 31, accel: 34, turnRate: 1.95, grip: 4.6, driftGrip: 1.8, radius: 2.8, bodyColor: 0x1b4965, trimColor: 0xffbe0b, isPolice: false },
-      // NVPD Cruisers
       { id: 'cop_1', type: 'car', name: 'NVPD Cruiser', x: -26, y: 0, z: -68, yaw: 0, width: 2.15, height: 0.9, length: 4.6, maxSpeed: 36, accel: 42, turnRate: 2.5, grip: 5.4, driftGrip: 2.0, radius: 2.2, bodyColor: 0x0f172a, trimColor: 0xf8fafc, isPolice: true },
       { id: 'cop_2', type: 'car', name: 'NVPD Interceptor', x: -26, y: 0, z: -76, yaw: Math.PI, width: 2.15, height: 0.9, length: 4.6, maxSpeed: 39, accel: 45, turnRate: 2.55, grip: 5.6, driftGrip: 2.1, radius: 2.2, bodyColor: 0x0f172a, trimColor: 0xf8fafc, isPolice: true },
-      // Helicopter (near open grid pad)
       { id: 'vice_heli', type: 'heli', name: 'Vice Chopper', x: -75, y: 0, z: 75, yaw: 0.4, width: 2.4, height: 2.2, length: 7.4, maxSpeed: 46, accel: 30, turnRate: 2.1, grip: 4.2, driftGrip: 2.5, radius: 3.1, bodyColor: 0x1e293b, trimColor: 0xffbe0b, isPolice: false },
-      // Plane (coastal runway strip)
       { id: 'coastal_plane', type: 'plane', name: 'Coastal Jet', x: 150, y: 0, z: -120, yaw: 0, width: 4.5, height: 2.1, length: 8.2, maxSpeed: 64, accel: 36, turnRate: 1.75, grip: 3.8, driftGrip: 2.2, radius: 3.4, bodyColor: 0xf1f5f9, trimColor: 0x00f5d4, isPolice: false },
-      // Boat (east ocean water)
       { id: 'bay_boat', type: 'boat', name: 'Bay Speedboat', x: 315, y: 0, z: 24, yaw: -Math.PI * 0.5, width: 3.0, height: 1.6, length: 8.0, maxSpeed: 42, accel: 32, turnRate: 1.85, grip: 4.0, driftGrip: 2.0, radius: 3.3, bodyColor: 0x0284c7, trimColor: 0xffbe0b, isPolice: false }
     ];
 
@@ -390,6 +384,7 @@ window.NeonViceCars = (function () {
         bodyPivot: built.bodyPivot,
         frontPivots: built.frontPivots,
         spinWheels: built.spinWheels,
+        wheelRadius: built.wheelRadius || 0.42,
         trimMat: built.trimMat,
         headlights: built.headlights,
         tailBar: built.tailBar,
@@ -425,9 +420,22 @@ window.NeonViceCars = (function () {
   }
 
   function getExitPosition(car, THREE) {
-    const localOffset = new THREE.Vector3(-(car.width * 0.5 + 1.5), 0, 0);
-    localOffset.applyAxisAngle(new THREE.Vector3(0, 1, 0), car.mesh.rotation.y);
-    return car.mesh.position.clone().add(localOffset);
+    const yaw = car.mesh.rotation.y;
+    const dist = car.width * 0.5 + 1.6;
+    const candidates = [-1, 1];
+    for (const side of candidates) {
+      const offset = new THREE.Vector3(side * dist, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+      const pos = car.mesh.position.clone().add(offset);
+      const blockedByCar = cars.some((other) => other.id !== car.id && other.mesh.position.distanceTo(pos) < (other.radius || 2.0) * 0.85);
+      if (!blockedByCar) {
+        if (window.NeonViceCity && typeof window.NeonViceCity.getGroundY === 'function') {
+          pos.y = window.NeonViceCity.getGroundY(pos.x, pos.z);
+        }
+        return pos;
+      }
+    }
+    const fallback = new THREE.Vector3(-dist, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+    return car.mesh.position.clone().add(fallback);
   }
 
   function shortestAngleDiff(target, current) {
@@ -435,6 +443,18 @@ window.NeonViceCars = (function () {
     if (diff > Math.PI) diff -= Math.PI * 2;
     if (diff < -Math.PI) diff += Math.PI * 2;
     return diff;
+  }
+
+  function getSurfaceY(x, z) {
+    if (carTypeIsWater(x, z)) return 0;
+    if (window.NeonViceCity && typeof window.NeonViceCity.getGroundY === 'function') {
+      return window.NeonViceCity.getGroundY(x, z);
+    }
+    return 0;
+  }
+
+  function carTypeIsWater(x, z) {
+    return x > 245;
   }
 
   function resolveCarCollisions() {
@@ -483,17 +503,18 @@ window.NeonViceCars = (function () {
       }
 
       const isDriven = activeCar && activeCar.id === car.id;
-      const braking = isDriven && !!input.brake;
-      const throttle = isDriven ? (input.moveY || 0) : 0;
-      const steerInput = isDriven ? (input.moveX || 0) : 0;
+      const braking = isDriven && !!(input && input.brake);
+      const throttle = isDriven && input ? (input.moveY || 0) : 0;
+      const steerInput = isDriven && input ? (input.moveX || 0) : 0;
       const prevSpeed = car.speed;
 
-      // Rotor & propeller animations
       if (car.rotors && car.rotors.mainRotor) {
         const rotorSpeed = isDriven ? 26 : (car.type === 'heli' ? 6 : 2);
         car.rotors.mainRotor.rotation.y += rotorSpeed * safeDt;
         if (car.rotors.tailRotor) car.rotors.tailRotor.rotation.x += rotorSpeed * 1.4 * safeDt;
       }
+
+      const groundY = car.type === 'boat' ? 0 : getSurfaceY(car.mesh.position.x, car.mesh.position.z);
 
       if (isDriven) {
         if (braking) car.speed *= Math.pow(0.3, safeDt);
@@ -521,27 +542,28 @@ window.NeonViceCars = (function () {
         const activeGrip = braking ? car.driftGrip : car.grip;
         car.velYaw += shortestAngleDiff(car.mesh.rotation.y, car.velYaw) * Math.min(1, activeGrip * safeDt);
 
-        // Flight altitude for helicopters & planes
         if (car.type === 'heli') {
           const liftDelta = (throttle > 0.25 ? 1 : (braking ? -1 : 0)) * 14 * safeDt;
-          car.altitude = Math.max(0, Math.min(95, car.altitude + liftDelta));
+          car.altitude = Math.max(groundY, Math.min(95, car.altitude + liftDelta));
         } else if (car.type === 'plane') {
           const climb = car.speed > 26 ? (throttle > 0.25 ? 12 : (braking ? -10 : 0)) : -16;
-          car.altitude = Math.max(0, Math.min(115, car.altitude + climb * safeDt));
+          car.altitude = Math.max(groundY, Math.min(115, car.altitude + climb * safeDt));
+        } else {
+          car.altitude = groundY;
         }
       } else {
         car.speed *= Math.pow(0.18, safeDt);
         car.steerAngle *= Math.pow(0.05, safeDt);
-        car.altitude = Math.max(0, car.altitude - 18 * safeDt);
+        car.altitude = Math.max(groundY, car.altitude - 18 * safeDt);
         car.velYaw += shortestAngleDiff(car.mesh.rotation.y, car.velYaw) * Math.min(1, 6 * safeDt);
       }
 
       const prevX = car.mesh.position.x, prevZ = car.mesh.position.z;
       car.mesh.position.x += Math.sin(car.velYaw) * car.speed * safeDt;
       car.mesh.position.z += Math.cos(car.velYaw) * car.speed * safeDt;
-      car.mesh.position.y += (car.altitude - car.mesh.position.y) * Math.min(1, safeDt * 5);
+      car.mesh.position.y += (car.altitude - car.mesh.position.y) * Math.min(1, safeDt * 6);
 
-      const airborne = (car.type === 'heli' || car.type === 'plane') && car.mesh.position.y > 4.5;
+      const airborne = (car.type === 'heli' || car.type === 'plane') && car.mesh.position.y > groundY + 4.5;
       if (!airborne && typeof collisionResolver === 'function') {
         const hit = collisionResolver(car.mesh.position, car.radius || 2.0);
         if (hit) {
@@ -552,7 +574,6 @@ window.NeonViceCars = (function () {
         }
       }
 
-      // Lean / pitch / roll
       const accelRate = (car.speed - prevSpeed) / Math.max(0.001, safeDt);
       const slipAngle = shortestAngleDiff(car.mesh.rotation.y, car.velYaw);
       const rollGain = car.type === 'bike' ? 1.35 : (car.type === 'heli' ? 0.75 : 0.42);
@@ -564,7 +585,7 @@ window.NeonViceCars = (function () {
       if (car.bodyPivot) { car.bodyPivot.rotation.x = car.pitch; car.bodyPivot.rotation.z = car.roll; }
 
       for (const pivot of car.frontPivots || []) pivot.rotation.y = car.steerAngle;
-      car.wheelSpin += (car.speed * safeDt) / 0.42;
+      car.wheelSpin += (car.speed * safeDt) / (car.wheelRadius || 0.42);
       for (const wheel of car.spinWheels || []) wheel.rotation.x = car.wheelSpin;
 
       if (car.taillightMat) {
@@ -577,7 +598,8 @@ window.NeonViceCars = (function () {
     resolveCarCollisions();
     if (typeof collisionResolver === 'function') {
       for (const car of cars) {
-        const airborne = (car.type === 'heli' || car.type === 'plane') && car.mesh.position.y > 4.5;
+        const gY = car.type === 'boat' ? 0 : getSurfaceY(car.mesh.position.x, car.mesh.position.z);
+        const airborne = (car.type === 'heli' || car.type === 'plane') && car.mesh.position.y > gY + 4.5;
         if (!airborne) collisionResolver(car.mesh.position, car.radius || 2.0);
       }
     }
