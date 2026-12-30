@@ -1,7 +1,7 @@
-// main.js - Full replacement for Neon Vice Round 18
-// Adds: Altitude-aware chase camera for helicopters/planes, safe module guards,
-//       zero-shadow WebGL setup.
-// Preserves: Weapon equip/switch, crosshair aiming, tracer bolts, reload, missions, minimap.
+// main.js - Full replacement for Neon Vice Round 19
+// Adds: Seated player model on bikes, 3D building/roof collision checks for aircraft,
+//       curved ring-road rendering on minimap & full map.
+// Preserves: Weapon equip/switch, crosshair, tracer bolts, reload, missions, zero shadows.
 
 (function () {
   const statusEl = document.getElementById('status');
@@ -26,7 +26,7 @@
   const sunLight = new THREE.DirectionalLight(0xfff5e0, 1.9); sunLight.position.set(80, 140, 60); scene.add(sunLight);
   const sunOrb = new THREE.Mesh(new THREE.SphereGeometry(14, 12, 12), new THREE.MeshBasicMaterial({ color: 0xffe680 })); scene.add(sunOrb);
 
-  let cityColliders = [], cityBounds = { minX: -460, maxX: 460, minZ: -460, maxZ: 460 }, cityRoads = [];
+  let cityColliders = [], cityBounds = { minX: -460, maxX: 460, minZ: -460, maxZ: 460 }, cityRoads = [], cityCurvedRoads = [];
   let cityWater = { x: 340, z: 0, w: 220, d: 880 };
   let npcPos = { x: -11.2, z: 12 };
   let gunShop = { x: -34, z: 42, counterX: -39, counterZ: 42 };
@@ -39,6 +39,7 @@
       cityColliders = window.NeonViceCity.colliders || [];
       cityBounds = window.NeonViceCity.bounds || cityBounds;
       cityRoads = window.NeonViceCity.roads || [];
+      cityCurvedRoads = window.NeonViceCity.curvedRoads || [];
       cityWater = window.NeonViceCity.water || cityWater;
       if (window.NeonViceCity.npcCurbSpawn) npcPos = { ...window.NeonViceCity.npcCurbSpawn };
       if (window.NeonViceCity.gunShop) gunShop = window.NeonViceCity.gunShop;
@@ -46,7 +47,10 @@
     } catch (e) { console.warn('city init fallback:', e); }
   }
 
-  function resolveCircleCollisions(pos, radius) {
+  function resolveCircleCollisions(pos, radius, height) {
+    if (cityReady && typeof window.NeonViceCity.resolve3DCollisions === 'function') {
+      return window.NeonViceCity.resolve3DCollisions(pos, radius, height || 2.0);
+    }
     let hit = false;
     if (pos.x < cityBounds.minX + radius) { pos.x = cityBounds.minX + radius; hit = true; }
     if (pos.x > cityBounds.maxX - radius) { pos.x = cityBounds.maxX - radius; hit = true; }
@@ -91,14 +95,10 @@
   scene.add(npcGroup);
 
   let carsReady = false;
-  try {
-    carsReady = !!(window.NeonViceCars && typeof window.NeonViceCars.init === 'function' && window.NeonViceCars.init(scene, THREE));
-  } catch (e) { console.warn('cars init fallback:', e); }
+  try { carsReady = !!(window.NeonViceCars && typeof window.NeonViceCars.init === 'function' && window.NeonViceCars.init(scene, THREE)); } catch (e) {}
 
   let trafficReady = false;
-  try {
-    trafficReady = !!(window.NeonViceTraffic && typeof window.NeonViceTraffic.init === 'function' && window.NeonViceTraffic.init(scene, THREE));
-  } catch (e) { console.warn('traffic init fallback:', e); }
+  try { trafficReady = !!(window.NeonViceTraffic && typeof window.NeonViceTraffic.init === 'function' && window.NeonViceTraffic.init(scene, THREE)); } catch (e) {}
 
   const STORY_MISSIONS = [
     { id: 1, title: 'Act I: Neon Pickup', brief: 'North drop', reward: 1500, timeLimit: 85, radius: 11, points: [{ x: 0, z: -150 }], dialogue: ['Rico: Glad you made it out of the lot. Traffic is thick tonight.', 'Rico: Bikes, coupes, and cruisers are lined up—grab what fits the run.', 'Rico: A courier left a crate up north on the main boulevard.', 'Rico: Hit the gold beacon before the clock burns out. Easy cash.'] },
@@ -371,13 +371,16 @@
     if (exitCooldown > 0 || dialogueOpen || shopOpen) return;
     if (activeCar) {
       const exitPos = window.NeonViceCars.getExitPosition(activeCar, THREE);
-      player.position.set(exitPos.x, 0, exitPos.z); resolveCircleCollisions(player.position, 0.55);
+      player.position.set(exitPos.x, 0, exitPos.z);
+      player.rotation.z = 0;
+      resolveCircleCollisions(player.position, 0.55, 1.8);
       player.visible = true; activeCar = null; exitCooldown = 0.45; setBrake(false); resetJoystick();
     } else {
       const { car, dist } = findNearestCar();
       if (car && dist <= enterRadius) {
         activeCar = car; chaseCamYaw = car.mesh.rotation.y;
-        player.visible = false; exitCooldown = 0.45; firingHeld = false; resetJoystick();
+        player.visible = car.type === 'bike';
+        exitCooldown = 0.45; firingHeld = false; resetJoystick();
       }
     }
   }
@@ -411,7 +414,7 @@
     for (let i = bullets.length - 1; i >= 0; i--) {
       const b = bullets[i]; b.life -= dt; b.mesh.position.addScaledVector(b.vel, dt);
       let remove = b.life <= 0;
-      if (!remove && resolveCircleCollisions({ x: b.mesh.position.x, z: b.mesh.position.z }, 0.25)) remove = true;
+      if (!remove && resolveCircleCollisions({ x: b.mesh.position.x, y: b.mesh.position.y, z: b.mesh.position.z }, 0.25, 0.5)) remove = true;
       if (!remove && trafficReady) {
         for (const ai of window.NeonViceTraffic.list) {
           if (Math.hypot(b.mesh.position.x - ai.mesh.position.x, b.mesh.position.z - ai.mesh.position.z) < 2.2) {
@@ -475,7 +478,14 @@
     const toMap = (wx, wz) => [w * 0.5 + (wx - centerX) * scale, h * 0.5 + (wz - centerZ) * scale];
     ctx.fillStyle = '#0a4f78'; const [wx, wz] = toMap(cityWater.x - cityWater.w * 0.5, cityWater.z - cityWater.d * 0.5); ctx.fillRect(wx, wz, cityWater.w * scale, cityWater.d * scale);
     ctx.fillStyle = '#252b3f'; for (const r of cityRoads) { const [rx, rz] = toMap(r.x - r.w * 0.5, r.z - r.d * 0.5); ctx.fillRect(rx, rz, r.w * scale, r.d * scale); }
-    ctx.fillStyle = '#47306b'; for (const c of cityColliders) { const [bx, bz] = toMap(c.x - c.halfW, c.z - c.halfD); ctx.fillRect(bx, bz, Math.max(1.5, c.w * scale), Math.max(1.5, c.d * scale)); }
+    ctx.strokeStyle = '#2c334a'; ctx.lineWidth = circular ? 3 : 5;
+    for (const loop of cityCurvedRoads) {
+      if (!loop.length) continue;
+      ctx.beginPath();
+      loop.forEach((pt, idx) => { const [mx, mz] = toMap(pt.x, pt.z); if (idx === 0) ctx.moveTo(mx, mz); else ctx.lineTo(mx, mz); });
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#47306b'; for (const c of cityColliders) { if (c.topY <= 2) continue; const [bx, bz] = toMap(c.x - c.halfW, c.z - c.halfD); ctx.fillRect(bx, bz, Math.max(1.5, c.w * scale), Math.max(1.5, c.d * scale)); }
     const [gx, gz] = toMap(gunShop.x, gunShop.z); ctx.fillStyle = '#ff2a4b'; ctx.fillRect(gx - 3.5, gz - 3.5, 7, 7);
     const [pdx, pdz] = toMap(policeStation.x, policeStation.z); ctx.fillStyle = '#38bdf8'; ctx.fillRect(pdx - 4, pdz - 4, 8, 8);
     if (trafficReady) { ctx.fillStyle = '#fb8500'; for (const ai of window.NeonViceTraffic.list) { const [ax, az] = toMap(ai.mesh.position.x, ai.mesh.position.z); ctx.fillRect(ax - 1.6, az - 1.6, 3.2, 3.2); } }
@@ -516,9 +526,21 @@
     if (activeCar) {
       talkBtn.classList.remove('visible'); jumpBtn.classList.remove('visible'); sprintBtn.classList.remove('visible');
       fireBtn.classList.remove('visible'); reloadBtn.classList.remove('visible'); crosshair.classList.remove('visible');
-      if (carsReady) window.NeonViceCars.update(dt, currentInput, activeCar, resolveCircleCollisions);
+      if (carsReady) {
+        window.NeonViceCars.update(dt, currentInput, activeCar, (pos, rad) => resolveCircleCollisions(pos, rad, activeCar.height || 2.0));
+      }
       if (trafficReady) window.NeonViceTraffic.update(dt, activeCar, resolveCircleCollisions, () => { heat = Math.min(3, heat + 1); heatDecayTimer = 0; syncHUD(); });
-      player.position.copy(activeCar.mesh.position);
+
+      if (activeCar.type === 'bike') {
+        player.visible = true;
+        player.position.set(activeCar.mesh.position.x, activeCar.mesh.position.y + 0.62, activeCar.mesh.position.z);
+        player.rotation.y = activeCar.mesh.rotation.y;
+        player.rotation.z = activeCar.roll * 0.7;
+      } else {
+        player.visible = false;
+        player.position.copy(activeCar.mesh.position);
+      }
+
       carBtn.textContent = 'EXIT'; carBtn.classList.add('visible'); brakeBtn.classList.add('visible'); speedoEl.classList.add('visible');
 
       const absSpeed = Math.abs(activeCar.speed);
@@ -527,10 +549,7 @@
 
       const speedRatio = Math.min(1, absSpeed / Math.max(1, activeCar.maxSpeed || 35));
       const targetFov = baseFov + speedRatio * (isAir ? 13 : 10.5);
-      if (Math.abs(camera.fov - targetFov) > 0.05) {
-        camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 6);
-        camera.updateProjectionMatrix();
-      }
+      if (Math.abs(camera.fov - targetFov) > 0.05) { camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 6); camera.updateProjectionMatrix(); }
 
       const impact = Math.max(activeCar.lastImpact || 0, (carsReady && window.NeonViceCars.lastImpact) || 0);
       camShake = Math.max(camShake, impact * 0.42);
@@ -560,10 +579,7 @@
       if (trafficReady) window.NeonViceTraffic.update(dt, null, resolveCircleCollisions, null);
       brakeBtn.classList.remove('visible'); speedoEl.classList.remove('visible');
 
-      if (Math.abs(camera.fov - baseFov) > 0.05) {
-        camera.fov += (baseFov - camera.fov) * Math.min(1, dt * 7);
-        camera.updateProjectionMatrix();
-      }
+      if (Math.abs(camera.fov - baseFov) > 0.05) { camera.fov += (baseFov - camera.fov) * Math.min(1, dt * 7); camera.updateProjectionMatrix(); }
       camShake = 0;
 
       const forwardX = -Math.sin(camYaw), forwardZ = -Math.cos(camYaw), rightX = Math.cos(camYaw), rightZ = -Math.sin(camYaw);
@@ -572,16 +588,19 @@
       if (mag > 0.05) {
         player.position.x += (moveVecX / Math.max(1, mag)) * (currentInput.sprint ? sprintSpeed : walkSpeed) * dt;
         player.position.z += (moveVecZ / Math.max(1, mag)) * (currentInput.sprint ? sprintSpeed : walkSpeed) * dt;
-        resolveCircleCollisions(player.position, 0.55);
+        resolveCircleCollisions(player.position, 0.55, 1.8);
         if (trafficReady) window.NeonViceTraffic.resolveEntityCollisions(player.position, 0.65, null, null);
         const ndx = player.position.x - npcPos.x, ndz = player.position.z - npcPos.z, nd = Math.hypot(ndx, ndz);
         if (nd < 1.2 && nd > 0.001) { player.position.x += (ndx / nd) * (1.2 - nd); player.position.z += (ndz / nd) * (1.2 - nd); }
         player.rotation.y = Math.atan2(moveVecX, moveVecZ);
       }
 
-      if (!playerGrounded || playerVelY !== 0) {
+      const roofFloor = (cityReady && typeof window.NeonViceCity.getGroundHeight === 'function')
+        ? window.NeonViceCity.getGroundHeight(player.position.x, player.position.z, player.position.y)
+        : 0;
+      if (!playerGrounded || playerVelY !== 0 || player.position.y > roofFloor) {
         playerVelY -= 24 * dt; player.position.y += playerVelY * dt;
-        if (player.position.y <= 0) { player.position.y = 0; playerVelY = 0; playerGrounded = true; }
+        if (player.position.y <= roofFloor) { player.position.y = roofFloor; playerVelY = 0; playerGrounded = true; }
       }
       if (window.NeonVicePlayer && window.NeonVicePlayer.updateAnim) window.NeonVicePlayer.updateAnim(player, dt, mag > 0.05 ? (currentInput.sprint ? 1.0 : 0.6) : 0, !playerGrounded);
 
