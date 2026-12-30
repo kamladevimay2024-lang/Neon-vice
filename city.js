@@ -10,10 +10,10 @@ import {
   checkCollision,
   buildWaypoints,
   getMinimapData,
-} from './city-layout.js';
-import { buildCityRoads } from './city-roads.js';
-import { buildCityLandmarks } from './city-landmarks.js';
-import { buildCityProps, createSkyscraperMesh } from './city-props.js';
+} from './citylayout.js';
+import { buildCityRoads } from './cityroads.js';
+import { buildCityLandmarks } from './citylandmarks.js';
+import { buildCityProps, createSkyscraperMesh } from './cityprops.js';
 
 const ACCENT_PALETTE = [
   { hex: '#00f0ff', color: 0x00f0ff },
