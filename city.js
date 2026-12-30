@@ -1,5 +1,6 @@
-// city.js - Full replacement for Neon Vice Round 15
-// Fixes: Parking lot shifted to X=27 (spans X=18..36), 5.6u clear of east sidewalk (X=12.4).
+// city.js - Full replacement for Neon Vice Round 16
+// Upgrades: Procedural window/facade textures, multi-tier setbacks, rooftop details (parapets, HVAC, water tanks, antennas), street-level podiums & awnings.
+// Preserves all exact coordinates, colliders, parking lot (X=27), gun shop interior, and police station.
 
 window.NeonViceCity = (function () {
   const colliders = [];
@@ -37,6 +38,102 @@ window.NeonViceCity = (function () {
     const tex = new THREE.CanvasTexture(canvas);
     tex.needsUpdate = true;
     return tex;
+  }
+
+  // Generates a lightweight diffuse + emissive window-grid texture pair
+  function makeBuildingTexturePair(THREE, baseColor, trimColor, winColors, cols, rows, localSeed) {
+    let s = localSeed >>> 0;
+    function r() {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    }
+
+    const w = 256, h = 512;
+    const diffCanvas = document.createElement('canvas');
+    diffCanvas.width = w; diffCanvas.height = h;
+    const dCtx = diffCanvas.getContext('2d');
+
+    const emisCanvas = document.createElement('canvas');
+    emisCanvas.width = w; emisCanvas.height = h;
+    const eCtx = emisCanvas.getContext('2d');
+
+    // Base facade
+    dCtx.fillStyle = baseColor;
+    dCtx.fillRect(0, 0, w, h);
+
+    eCtx.fillStyle = '#000000';
+    eCtx.fillRect(0, 0, w, h);
+
+    // Subtle vertical panel lines
+    dCtx.fillStyle = 'rgba(0,0,0,0.18)';
+    for (let x = 0; x < w; x += Math.floor(w / cols)) {
+      dCtx.fillRect(x, 0, 2, h);
+    }
+
+    const cellW = w / cols;
+    const cellH = h / rows;
+    const padX = cellW * 0.18;
+    const padY = cellH * 0.24;
+
+    for (let row = 0; row < rows; row++) {
+      // Concrete floor band
+      dCtx.fillStyle = 'rgba(255,255,255,0.06)';
+      dCtx.fillRect(0, row * cellH, w, 3);
+      dCtx.fillStyle = 'rgba(0,0,0,0.22)';
+      dCtx.fillRect(0, row * cellH + 3, w, 2);
+
+      for (let col = 0; col < cols; col++) {
+        const wx = col * cellW + padX;
+        const wy = row * cellH + padY;
+        const ww = cellW - padX * 2;
+        const wh = cellH - padY * 2;
+
+        // Window frame recess
+        dCtx.fillStyle = '#090d16';
+        dCtx.fillRect(wx - 2, wy - 2, ww + 4, wh + 4);
+
+        const roll = r();
+        if (roll < 0.34) {
+          // Lit window
+          const color = winColors[Math.floor(r() * winColors.length)];
+          dCtx.fillStyle = color;
+          dCtx.fillRect(wx, wy, ww, wh);
+          eCtx.fillStyle = color;
+          eCtx.fillRect(wx, wy, ww, wh);
+
+          // Subtle mullion bar inside window
+          dCtx.fillStyle = 'rgba(10,14,24,0.6)';
+          dCtx.fillRect(wx + ww * 0.48, wy, Math.max(1, ww * 0.06), wh);
+          eCtx.fillStyle = 'rgba(0,0,0,0.6)';
+          eCtx.fillRect(wx + ww * 0.48, wy, Math.max(1, ww * 0.06), wh);
+        } else {
+          // Dark reflective glass
+          dCtx.fillStyle = r() < 0.5 ? '#121b2e' : '#18243b';
+          dCtx.fillRect(wx, wy, ww, wh);
+          // Slight sky reflection streak
+          dCtx.fillStyle = 'rgba(120,180,255,0.08)';
+          dCtx.fillRect(wx, wy, ww * 0.45, wh);
+        }
+
+        // Window sill highlight
+        dCtx.fillStyle = trimColor;
+        dCtx.globalAlpha = 0.28;
+        dCtx.fillRect(wx - 2, wy + wh + 1, ww + 4, 2);
+        dCtx.globalAlpha = 1.0;
+      }
+    }
+
+    const map = new THREE.CanvasTexture(diffCanvas);
+    map.wrapS = THREE.RepeatWrapping;
+    map.wrapT = THREE.RepeatWrapping;
+    map.needsUpdate = true;
+
+    const emissiveMap = new THREE.CanvasTexture(emisCanvas);
+    emissiveMap.wrapS = THREE.RepeatWrapping;
+    emissiveMap.wrapT = THREE.RepeatWrapping;
+    emissiveMap.needsUpdate = true;
+
+    return { map, emissiveMap };
   }
 
   function addSolidBox(THREE, group, x, y, z, w, h, d, mat) {
@@ -171,9 +268,18 @@ window.NeonViceCity = (function () {
     gunFloor.position.set(gx, 0.03, gz);
     cityGroup.add(gunFloor);
 
-    const gunRoof = new THREE.Mesh(new THREE.BoxGeometry(gw + 0.6, 0.7, gd + 0.6), roofMat);
+    const gunRoof = new THREE.Mesh(new THREE.BoxGeometry(gw + 0.8, 0.7, gd + 0.8), roofMat);
     gunRoof.position.set(gx, gh + 0.35, gz);
     cityGroup.add(gunRoof);
+
+    // Gun Shop roof trim & overhang awning
+    const gunNeonTrim = new THREE.Mesh(new THREE.BoxGeometry(gw + 1.1, 0.28, gd + 1.1), new THREE.MeshBasicMaterial({ color: 0xff2a4b }));
+    gunNeonTrim.position.set(gx, gh + 0.75, gz);
+    cityGroup.add(gunNeonTrim);
+
+    const gunAwning = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.25, 8.6), new THREE.MeshStandardMaterial({ color: 0x3b121b, roughness: 0.7 }));
+    gunAwning.position.set(gx + gw * 0.5 + 1.1, 4.7, gz);
+    cityGroup.add(gunAwning);
 
     addSolidBox(THREE, cityGroup, gx - gw * 0.5 + wallT * 0.5, gh * 0.5, gz, wallT, gh, gd, wallMat);
     addSolidBox(THREE, cityGroup, gx, gh * 0.5, gz - gd * 0.5 + wallT * 0.5, gw, gh, wallT, wallMat);
@@ -234,9 +340,29 @@ window.NeonViceCity = (function () {
     copLotPad.position.set(policeLot.x, 0.02, policeLot.z);
     cityGroup.add(copLotPad);
 
+    const pdTexPair = makeBuildingTexturePair(THREE, '#16243d', '#38bdf8', ['#7dd3fc', '#e0f2fe'], 6, 4, 991);
+    const pdMat = new THREE.MeshStandardMaterial({
+      map: pdTexPair.map,
+      emissive: 0xffffff,
+      emissiveMap: pdTexPair.emissiveMap,
+      emissiveIntensity: 0.45,
+      roughness: 0.55,
+      metalness: 0.3
+    });
+    const pdRoofMat = new THREE.MeshStandardMaterial({ color: 0x0f1a2e, roughness: 0.78 });
+
     addSolidBox(THREE, cityGroup, policeStation.x, policeStation.h * 0.5, policeStation.z, policeStation.w, policeStation.h, policeStation.d,
-      new THREE.MeshStandardMaterial({ color: 0x16243d, roughness: 0.6, metalness: 0.35 })
+      [pdMat, pdMat, pdRoofMat, pdRoofMat, pdMat, pdMat]
     );
+
+    // NVPD parapet, blue trim & front awning
+    const pdTrim = new THREE.Mesh(new THREE.BoxGeometry(policeStation.w + 0.9, 0.5, policeStation.d + 0.9), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+    pdTrim.position.set(policeStation.x, policeStation.h + 0.25, policeStation.z);
+    cityGroup.add(pdTrim);
+
+    const pdAwning = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.35, 11), new THREE.MeshStandardMaterial({ color: 0x0c1b33, roughness: 0.6 }));
+    pdAwning.position.set(policeStation.x + policeStation.w * 0.5 + 1.4, 4.4, policeStation.z);
+    cityGroup.add(pdAwning);
 
     const pdSign = new THREE.Mesh(
       new THREE.PlaneGeometry(15, 3.6),
@@ -269,28 +395,108 @@ window.NeonViceCity = (function () {
     ocean.position.set(water.x, -0.03, water.z);
     cityGroup.add(ocean);
 
-    const bldgMats = [
-      new THREE.MeshStandardMaterial({ color: 0x1d2340, roughness: 0.65, metalness: 0.25 }),
-      new THREE.MeshStandardMaterial({ color: 0x261d45, roughness: 0.6, metalness: 0.3 }),
-      new THREE.MeshStandardMaterial({ color: 0x182b4d, roughness: 0.65, metalness: 0.2 }),
-      new THREE.MeshStandardMaterial({ color: 0x30334a, roughness: 0.7, metalness: 0.2 })
+    // 4. Upgraded City Buildings with Procedural Window Textures & Rooftop Architecture
+    const bldgThemes = [
+      { base: '#1d2340', trim: '#ff2a85', wins: ['#ffe699', '#ffd166', '#ff99c8'], roof: 0x161a30 },
+      { base: '#261d45', trim: '#00f5d4', wins: ['#a0f0ed', '#ffe699', '#72efdd'], roof: 0x1c1533 },
+      { base: '#182b4d', trim: '#ffbe0b', wins: ['#ffe699', '#e0f2fe', '#fcd34d'], roof: 0x122038 },
+      { base: '#2e3147', trim: '#9b5de5', wins: ['#e9d5ff', '#ffe699', '#bae6fd'], roof: 0x222436 }
     ];
+
+    const facadeMats = bldgThemes.map((t, i) => {
+      const pair = makeBuildingTexturePair(THREE, t.base, t.trim, t.wins, 4, 8, 1200 + i * 337);
+      return new THREE.MeshStandardMaterial({
+        map: pair.map,
+        emissive: 0xffffff,
+        emissiveMap: pair.emissiveMap,
+        emissiveIntensity: 0.42,
+        roughness: 0.62,
+        metalness: 0.25
+      });
+    });
+
+    const roofMats = bldgThemes.map(t => new THREE.MeshStandardMaterial({ color: t.roof, roughness: 0.85, metalness: 0.12 }));
+    const podiumMat = new THREE.MeshStandardMaterial({ color: 0x181d2c, roughness: 0.78, metalness: 0.2 });
+    const hvacMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.7, metalness: 0.35 });
+    const tankMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.65, metalness: 0.4 });
     const trimMats = [
       new THREE.MeshBasicMaterial({ color: 0xff2a85 }),
       new THREE.MeshBasicMaterial({ color: 0x00f5d4 }),
       new THREE.MeshBasicMaterial({ color: 0xffbe0b }),
       new THREE.MeshBasicMaterial({ color: 0x9b5de5 })
     ];
-    const winMat = new THREE.MeshBasicMaterial({ color: 0xffe699, transparent: true, opacity: 0.42 });
+    const beaconMat = new THREE.MeshBasicMaterial({ color: 0xff2a4b });
 
     function addBuilding(x, z, w, h, d, idx) {
-      addSolidBox(THREE, cityGroup, x, h * 0.5, z, w, h, d, bldgMats[idx % bldgMats.length]);
-      const trim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.5, 0.65, d + 0.5), trimMats[idx % trimMats.length]);
-      trim.position.set(x, h + 0.3, z);
+      const tIdx = idx % bldgThemes.length;
+      const sideMat = facadeMats[tIdx];
+      const topMat = roofMats[tIdx];
+      const trimMat = trimMats[tIdx];
+
+      // Main collider + textured body (top/bottom use roofMat, 4 sides use window texture)
+      addSolidBox(THREE, cityGroup, x, h * 0.5, z, w, h, d, [sideMat, sideMat, topMat, topMat, sideMat, sideMat]);
+
+      // Street-level podium / lobby base for visual grounding
+      const baseH = Math.min(4.2, h * 0.22);
+      const podium = new THREE.Mesh(new THREE.BoxGeometry(w + 0.7, baseH, d + 0.7), podiumMat);
+      podium.position.set(x, baseH * 0.5, z);
+      cityGroup.add(podium);
+
+      // Ground-floor awning trim
+      const awning = new THREE.Mesh(new THREE.BoxGeometry(w + 1.1, 0.28, d + 1.1), trimMat);
+      awning.position.set(x, baseH + 0.14, z);
+      cityGroup.add(awning);
+
+      // Roof parapet ledge + neon rim
+      const parapet = new THREE.Mesh(new THREE.BoxGeometry(w + 0.9, 0.85, d + 0.9), topMat);
+      parapet.position.set(x, h + 0.4, z);
+      cityGroup.add(parapet);
+
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(w + 1.15, 0.35, d + 1.15), trimMat);
+      trim.position.set(x, h + 0.88, z);
       cityGroup.add(trim);
-      const band = new THREE.Mesh(new THREE.BoxGeometry(w + 0.25, h * 0.55, d * 0.76), winMat);
-      band.position.set(x, h * 0.52, z);
-      cityGroup.add(band);
+
+      // Taller buildings get an upper setback tier
+      let topY = h + 0.85;
+      if (h > 36) {
+        const tierW = w * 0.68;
+        const tierD = d * 0.68;
+        const tierH = 6 + rand() * 10;
+        const tier = new THREE.Mesh(
+          new THREE.BoxGeometry(tierW, tierH, tierD),
+          [sideMat, sideMat, topMat, topMat, sideMat, sideMat]
+        );
+        tier.position.set(x, topY + tierH * 0.5, z);
+        cityGroup.add(tier);
+
+        const tierTrim = new THREE.Mesh(new THREE.BoxGeometry(tierW + 0.5, 0.3, tierD + 0.5), trimMat);
+        tierTrim.position.set(x, topY + tierH + 0.15, z);
+        cityGroup.add(tierTrim);
+
+        topY += tierH + 0.3;
+      }
+
+      // Rooftop mechanical details (HVAC box, water tank, or antenna mast)
+      const detailRoll = rand();
+      const ac = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.8, 2.4), hvacMat);
+      ac.position.set(x - w * 0.16, topY + 0.9, z - d * 0.12);
+      cityGroup.add(ac);
+
+      if (detailRoll > 0.45) {
+        const tank = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.3, 2.8, 8), tankMat);
+        tank.position.set(x + w * 0.18, topY + 1.4, z + d * 0.14);
+        cityGroup.add(tank);
+      }
+      if (h > 44 || detailRoll > 0.72) {
+        const mastH = 6 + rand() * 9;
+        const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.22, mastH, 6), hvacMat);
+        mast.position.set(x, topY + mastH * 0.5, z);
+        cityGroup.add(mast);
+
+        const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.32, 6, 6), beaconMat);
+        beacon.position.set(x, topY + mastH + 0.2, z);
+        cityGroup.add(beacon);
+      }
     }
 
     function overlapsZone(cx, cz, zone, pad) {
