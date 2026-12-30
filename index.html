@@ -23,9 +23,11 @@
       z-index: 30;
       color: #00f5d4;
       font: 13px monospace;
-      background: rgba(0, 0, 0, 0.65);
+      background: rgba(0, 0, 0, 0.78);
       padding: 6px 10px;
       border-radius: 6px;
+      max-width: calc(100vw - 20px);
+      white-space: pre-wrap;
       pointer-events: none;
     }
   </style>
@@ -33,14 +35,32 @@
 <body>
   <div id="status">Starting...</div>
 
+  <script>
+    (function () {
+      const statusEl = document.getElementById('status');
+      function showError(msg) {
+        if (!statusEl) return;
+        statusEl.style.color = '#ff4d6d';
+        statusEl.textContent = 'ERR: ' + msg;
+      }
+      window.addEventListener('error', (e) => {
+        showError((e.message || 'Script error') + (e.filename ? ` (${e.filename.split('/').pop()}:${e.lineno})` : ''));
+      });
+      window.addEventListener('unhandledrejection', (e) => {
+        showError(String(e.reason && e.reason.message ? e.reason.message : e.reason));
+      });
+    })();
+  </script>
+
   <!-- Three.js -->
   <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
 
-  <!-- Game files (order matters) -->
-  <script src="city.js?v=8"></script>
-  <script src="player.js?v=8"></script>
-  <script src="cars.js?v=8"></script>
-  <script src="traffic.js?v=8"></script>
-  <script src="main.js?v=8"></script>
+  <!-- Classic scripts (order matters) -->
+  <script src="cars.js?v=18"></script>
+  <script src="player.js?v=18"></script>
+  <script src="traffic.js?v=18"></script>
+
+  <!-- ES Module entry (imports city.js, citylayout.js, cityroads.js, citylandmarks.js, cityprops.js) -->
+  <script type="module" src="main.js?v=18"></script>
 </body>
 </html>
