@@ -1,6 +1,7 @@
-// main.js - Full replacement for Neon Vice Round 15
-// Adds: Full weapon equip/switch, center crosshair aiming, FIRE button with tracer bolts,
-//       RELOAD button & ammo counter, impact hits on AI cars & NPCs.
+// main.js - Full replacement for Neon Vice Round 16
+// Updates: Wires NeonViceCity.update(timeOfDay) for shop/street/building lights,
+//          adds speed FOV punch, chase-camera lag & collision shake from NeonViceCars.
+// Preserves: Weapon equip/switch, crosshair aiming, tracer bolts, reload, missions, minimap.
 
 (function () {
   const statusEl = document.getElementById('status');
@@ -12,7 +13,8 @@
   scene.background = skyDay.clone();
   const fog = new THREE.FogExp2(0x7cc6fe, 0.0018); scene.fog = fog;
 
-  const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 850);
+  const baseFov = 65;
+  const camera = new THREE.PerspectiveCamera(baseFov, window.innerWidth / window.innerHeight, 0.1, 850);
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -29,7 +31,8 @@
   let gunShop = { x: -34, z: 42, counterX: -39, counterZ: 42 };
   let policeStation = { x: -64, z: -72, doorX: -46, doorZ: -72 };
 
-  if (window.NeonViceCity && typeof window.NeonViceCity.init === 'function') {
+  const cityReady = !!(window.NeonViceCity && typeof window.NeonViceCity.init === 'function');
+  if (cityReady) {
     window.NeonViceCity.init(scene, THREE);
     cityColliders = window.NeonViceCity.colliders || [];
     cityBounds = window.NeonViceCity.bounds || cityBounds;
@@ -102,7 +105,6 @@
   beaconPillar.position.y = 32.5; beaconGroup.add(beaconPillar);
   beaconGroup.visible = false; scene.add(beaconGroup);
 
-  // Active bullet tracer pool
   const bullets = [];
   const bulletGeo = new THREE.BoxGeometry(0.14, 0.14, 0.9);
   const bulletMat = new THREE.MeshBasicMaterial({ color: 0xffe680 });
@@ -114,6 +116,7 @@
   let equippedSlot = 0;    // 0: Fist, 1: Pistol, 2: SMG
   let ammo = 0, maxAmmo = 0, reloadTimer = 0, fireCooldown = 0;
   let firingHeld = false;
+  let chaseCamYaw = 0, camShake = 0;
 
   let missionIndex = 0, pointIndex = 0, missionActive = false, missionTimer = STORY_MISSIONS[0].timeLimit;
   let cash = 2000, heat = 0, heatDecayTimer = 0, storyComplete = false;
@@ -209,7 +212,6 @@
     ammo -= 1;
     fireCooldown = equippedSlot === 1 ? 0.28 : 0.12;
 
-    // Face character toward camera aim direction
     const aimDir = new THREE.Vector3(-Math.sin(camYaw), -Math.sin(camPitch) * 0.35, -Math.cos(camYaw)).normalize();
     player.rotation.y = Math.atan2(aimDir.x, aimDir.z);
 
@@ -381,7 +383,10 @@
       player.visible = true; activeCar = null; exitCooldown = 0.45; setBrake(false); resetJoystick();
     } else {
       const { car, dist } = findNearestCar();
-      if (car && dist <= enterRadius) { activeCar = car; player.visible = false; exitCooldown = 0.45; firingHeld = false; resetJoystick(); }
+      if (car && dist <= enterRadius) {
+        activeCar = car; chaseCamYaw = car.mesh.rotation.y;
+        player.visible = false; exitCooldown = 0.45; firingHeld = false; resetJoystick();
+      }
     }
   }
   carBtn.addEventListener('click', (e) => { e.preventDefault(); toggleCar(); });
@@ -474,6 +479,7 @@
     sunLight.color.setHex(dusk > 0.35 ? 0xffa06a : 0xfff5e0); sunOrb.material.color.setHex(night > 0.65 ? 0xdbeafe : dusk > 0.35 ? 0xff8c61 : 0xffe680);
     if (carsReady && window.NeonViceCars.setNightFactor) window.NeonViceCars.setNightFactor(night);
     if (trafficReady && window.NeonViceTraffic.setNightFactor) window.NeonViceTraffic.setNightFactor(night);
+    if (cityReady && typeof window.NeonViceCity.update === 'function') window.NeonViceCity.update(timeOfDay);
     const hh = String(Math.floor(timeOfDay)).padStart(2, '0'), mm = String(Math.floor((timeOfDay % 1) * 60)).padStart(2, '0');
     clockBtn.textContent = `${hh}:${mm} ${night > 0.62 ? 'NIGHT' : dusk > 0.35 ? 'DUSK' : 'DAY'}${timePaused ? '·LOCK' : ''}`;
   }
@@ -530,14 +536,52 @@
       if (trafficReady) window.NeonViceTraffic.update(dt, activeCar, resolveCircleCollisions, () => { heat = Math.min(3, heat + 1); heatDecayTimer = 0; syncHUD(); });
       player.position.copy(activeCar.mesh.position);
       carBtn.textContent = 'EXIT'; carBtn.classList.add('visible'); brakeBtn.classList.add('visible'); speedoEl.classList.add('visible');
-      speedoEl.textContent = `${Math.round(Math.abs(activeCar.speed) * 3.6)} KM/H`;
-      const carYaw = activeCar.mesh.rotation.y;
-      camera.position.lerp(new THREE.Vector3(activeCar.mesh.position.x - Math.sin(carYaw) * 9.5, activeCar.mesh.position.y + 4.2, activeCar.mesh.position.z - Math.cos(carYaw) * 9.5), 0.12);
-      camera.lookAt(activeCar.mesh.position.x, activeCar.mesh.position.y + 1.2, activeCar.mesh.position.z);
+
+      const absSpeed = Math.abs(activeCar.speed);
+      speedoEl.textContent = `${Math.round(absSpeed * 3.6)} KM/H`;
+
+      // Speed FOV punch & collision shake
+      const speedRatio = Math.min(1, absSpeed / Math.max(1, activeCar.maxSpeed || 35));
+      const targetFov = baseFov + speedRatio * 10.5;
+      if (Math.abs(camera.fov - targetFov) > 0.05) {
+        camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 6);
+        camera.updateProjectionMatrix();
+      }
+
+      const impact = Math.max(activeCar.lastImpact || 0, (carsReady && window.NeonViceCars.lastImpact) || 0);
+      camShake = Math.max(camShake, impact * 0.42);
+      camShake = Math.max(0, camShake - dt * 1.9);
+
+      // Smooth chase-camera lag behind car yaw
+      const targetYaw = activeCar.velYaw !== undefined ? activeCar.velYaw : activeCar.mesh.rotation.y;
+      let yawDiff = (targetYaw - chaseCamYaw) % (Math.PI * 2);
+      if (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+      if (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+      chaseCamYaw += yawDiff * Math.min(1, dt * 5.2);
+
+      const distBack = 9.6 + speedRatio * 1.8;
+      const desiredCam = new THREE.Vector3(
+        activeCar.mesh.position.x - Math.sin(chaseCamYaw) * distBack,
+        activeCar.mesh.position.y + 4.3 + speedRatio * 0.45,
+        activeCar.mesh.position.z - Math.cos(chaseCamYaw) * distBack
+      );
+      camera.position.lerp(desiredCam, Math.min(1, dt * 8.5));
+
+      if (camShake > 0.01) {
+        camera.position.x += (Math.random() - 0.5) * camShake;
+        camera.position.y += (Math.random() - 0.5) * camShake * 0.7;
+      }
+      camera.lookAt(activeCar.mesh.position.x, activeCar.mesh.position.y + 1.25, activeCar.mesh.position.z);
     } else {
       if (carsReady) window.NeonViceCars.update(dt, { moveX: 0, moveY: 0, brake: false }, null, resolveCircleCollisions);
       if (trafficReady) window.NeonViceTraffic.update(dt, null, resolveCircleCollisions, null);
       brakeBtn.classList.remove('visible'); speedoEl.classList.remove('visible');
+
+      if (Math.abs(camera.fov - baseFov) > 0.05) {
+        camera.fov += (baseFov - camera.fov) * Math.min(1, dt * 7);
+        camera.updateProjectionMatrix();
+      }
+      camShake = 0;
 
       const forwardX = -Math.sin(camYaw), forwardZ = -Math.cos(camYaw), rightX = Math.cos(camYaw), rightZ = -Math.sin(camYaw);
       const moveVecX = forwardX * currentInput.moveY + rightX * currentInput.moveX, moveVecZ = forwardZ * currentInput.moveY + rightZ * currentInput.moveX;
