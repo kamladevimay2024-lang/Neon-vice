@@ -1,6 +1,6 @@
-// main.js - Full replacement for Neon Vice Round 16
-// Updates: Wires NeonViceCity.update(timeOfDay) for shop/street/building lights,
-//          adds speed FOV punch, chase-camera lag & collision shake from NeonViceCars.
+// main.js - Full replacement for Neon Vice Round 18
+// Adds: Altitude-aware chase camera for helicopters/planes, safe module guards,
+//       zero-shadow WebGL setup.
 // Preserves: Weapon equip/switch, crosshair aiming, tracer bolts, reload, missions, minimap.
 
 (function () {
@@ -14,10 +14,11 @@
   const fog = new THREE.FogExp2(0x7cc6fe, 0.0018); scene.fog = fog;
 
   const baseFov = 65;
-  const camera = new THREE.PerspectiveCamera(baseFov, window.innerWidth / window.innerHeight, 0.1, 850);
+  const camera = new THREE.PerspectiveCamera(baseFov, window.innerWidth / window.innerHeight, 0.1, 1100);
   const renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = false;
   renderer.domElement.style.display = 'block'; renderer.domElement.style.touchAction = 'none';
   document.body.appendChild(renderer.domElement);
 
@@ -33,14 +34,16 @@
 
   const cityReady = !!(window.NeonViceCity && typeof window.NeonViceCity.init === 'function');
   if (cityReady) {
-    window.NeonViceCity.init(scene, THREE);
-    cityColliders = window.NeonViceCity.colliders || [];
-    cityBounds = window.NeonViceCity.bounds || cityBounds;
-    cityRoads = window.NeonViceCity.roads || [];
-    cityWater = window.NeonViceCity.water || cityWater;
-    if (window.NeonViceCity.npcCurbSpawn) npcPos = { ...window.NeonViceCity.npcCurbSpawn };
-    if (window.NeonViceCity.gunShop) gunShop = window.NeonViceCity.gunShop;
-    if (window.NeonViceCity.policeStation) policeStation = window.NeonViceCity.policeStation;
+    try {
+      window.NeonViceCity.init(scene, THREE);
+      cityColliders = window.NeonViceCity.colliders || [];
+      cityBounds = window.NeonViceCity.bounds || cityBounds;
+      cityRoads = window.NeonViceCity.roads || [];
+      cityWater = window.NeonViceCity.water || cityWater;
+      if (window.NeonViceCity.npcCurbSpawn) npcPos = { ...window.NeonViceCity.npcCurbSpawn };
+      if (window.NeonViceCity.gunShop) gunShop = window.NeonViceCity.gunShop;
+      if (window.NeonViceCity.policeStation) policeStation = window.NeonViceCity.policeStation;
+    } catch (e) { console.warn('city init fallback:', e); }
   }
 
   function resolveCircleCollisions(pos, radius) {
@@ -67,7 +70,6 @@
     ? window.NeonVicePlayer.init(scene, THREE)
     : scene.add(Object.assign(new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.7, 0.6), new THREE.MeshStandardMaterial({ color: 0x00f5d4 }))));
 
-  // Attach visible 3D weapon mesh to player's right arm
   const handGun = new THREE.Mesh(
     new THREE.BoxGeometry(0.12, 0.16, 0.55),
     new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x00f5d4, emissiveIntensity: 0.4, metalness: 0.8 })
@@ -88,14 +90,21 @@
   npcGroup.position.set(npcPos.x, 0, npcPos.z); npcGroup.rotation.y = Math.PI * 0.5;
   scene.add(npcGroup);
 
-  const carsReady = !!(window.NeonViceCars && typeof window.NeonViceCars.init === 'function' && window.NeonViceCars.init(scene, THREE));
-  const trafficReady = !!(window.NeonViceTraffic && typeof window.NeonViceTraffic.init === 'function' && window.NeonViceTraffic.init(scene, THREE));
+  let carsReady = false;
+  try {
+    carsReady = !!(window.NeonViceCars && typeof window.NeonViceCars.init === 'function' && window.NeonViceCars.init(scene, THREE));
+  } catch (e) { console.warn('cars init fallback:', e); }
+
+  let trafficReady = false;
+  try {
+    trafficReady = !!(window.NeonViceTraffic && typeof window.NeonViceTraffic.init === 'function' && window.NeonViceTraffic.init(scene, THREE));
+  } catch (e) { console.warn('traffic init fallback:', e); }
 
   const STORY_MISSIONS = [
-    { id: 1, title: 'Act I: Neon Pickup', brief: 'North drop', reward: 1500, timeLimit: 85, radius: 11, points: [{ x: 0, z: -150 }], dialogue: ['Rico: Glad you made it out of the lot. Traffic is thick tonight.', 'Rico: Both rides are parked right across the street—grab the Vice Coupe.', 'Rico: A courier left a crate up north on the main boulevard.', 'Rico: Hit the gold beacon before the clock burns out. Easy cash.'] },
+    { id: 1, title: 'Act I: Neon Pickup', brief: 'North drop', reward: 1500, timeLimit: 85, radius: 11, points: [{ x: 0, z: -150 }], dialogue: ['Rico: Glad you made it out of the lot. Traffic is thick tonight.', 'Rico: Bikes, coupes, and cruisers are lined up—grab what fits the run.', 'Rico: A courier left a crate up north on the main boulevard.', 'Rico: Hit the gold beacon before the clock burns out. Easy cash.'] },
     { id: 2, title: 'Act II: Beachfront Dash', brief: 'Beach strip', reward: 2500, timeLimit: 75, radius: 12, points: [{ x: 150, z: 0 }], dialogue: ['Rico: Clean pickup. Bad news—NVPD already flagged your plate.', 'Rico: Don’t linger near the police station; cut east toward the sand.', 'Rico: Watch for cross-traffic at the intersections and brake hard.', 'Rico: Drop the heat at the beachfront strip and check back in.', 'Rico: Move before the cruisers roll out.'] },
-    { id: 3, title: 'Act III: Grid Run', brief: '2 checkpoints', reward: 4000, timeLimit: 105, radius: 12, points: [{ x: -300, z: -150 }, { x: -150, z: 300 }], dialogue: ['Rico: Syndicate wants two dead drops across the west and south grid.', 'Rico: First stop is out by West 300—use drift turns to keep speed.', 'Rico: Second drop sits way down south near Avenue 300.', 'Rico: Finish both and you’re set for the finale.'] },
-    { id: 4, title: 'Act IV: Bay Escape', brief: 'Cruiser bay', reward: 7500, timeLimit: 90, radius: 16, points: [{ x: 245, z: 22 }], dialogue: ['Rico: This is it. Everyone in Neon Vice knows your name now.', 'Rico: Take the Ocean Cruiser or blast straight to the east bay.', 'Rico: Walk inside the Gun Shop down the block if you want gear first.', 'Rico: Reach the bay beacon and the city is yours.'] }
+    { id: 3, title: 'Act III: Grid Run', brief: '2 checkpoints', reward: 4000, timeLimit: 105, radius: 12, points: [{ x: -300, z: -150 }, { x: -150, z: 300 }], dialogue: ['Rico: Syndicate wants two dead drops across the west and south grid.', 'Rico: First stop is out by West 300—use drift turns or choppers to keep speed.', 'Rico: Second drop sits way down south near Avenue 300.', 'Rico: Finish both and you’re set for the finale.'] },
+    { id: 4, title: 'Act IV: Bay Escape', brief: 'Cruiser bay', reward: 7500, timeLimit: 90, radius: 16, points: [{ x: 245, z: 22 }], dialogue: ['Rico: This is it. Everyone in Neon Vice knows your name now.', 'Rico: Take the speedboat from the bay, fly in, or blast straight through.', 'Rico: Walk inside the Gun Shop down the block if you want gear first.', 'Rico: Reach the bay beacon and the city is yours.'] }
   ];
 
   const beaconGroup = new THREE.Group();
@@ -109,19 +118,15 @@
   const bulletGeo = new THREE.BoxGeometry(0.14, 0.14, 0.9);
   const bulletMat = new THREE.MeshBasicMaterial({ color: 0xffe680 });
 
-  // State
   let activeCar = null, exitCooldown = 0, fullMapOpen = false, dialogueOpen = false, shopOpen = false;
   let shopMode = null, playerVelY = 0, playerGrounded = true;
-  let weaponTier = 0;      // 0: None, 1: Pistol, 2: SMG
-  let equippedSlot = 0;    // 0: Fist, 1: Pistol, 2: SMG
-  let ammo = 0, maxAmmo = 0, reloadTimer = 0, fireCooldown = 0;
-  let firingHeld = false;
-  let chaseCamYaw = 0, camShake = 0;
+  let weaponTier = 0, equippedSlot = 0, ammo = 0, maxAmmo = 0, reloadTimer = 0, fireCooldown = 0;
+  let firingHeld = false, chaseCamYaw = 0, camShake = 0;
 
   let missionIndex = 0, pointIndex = 0, missionActive = false, missionTimer = STORY_MISSIONS[0].timeLimit;
   let cash = 2000, heat = 0, heatDecayTimer = 0, storyComplete = false;
   let timeOfDay = 15.5, timePaused = false, camYaw = 0, camPitch = 0.28, camDist = 7.5;
-  const enterRadius = 5.2, talkRadius = 6.0, walkSpeed = 9.0, sprintSpeed = 15.5, daySpeedHoursPerSec = 0.09;
+  const enterRadius = 5.8, talkRadius = 6.0, walkSpeed = 9.0, sprintSpeed = 15.5, daySpeedHoursPerSec = 0.09;
   const input = { moveX: 0, moveY: 0, brake: false, sprint: false };
 
   const uiStyle = document.createElement('style');
@@ -196,42 +201,30 @@
     if (slot === 1) { maxAmmo = 12; ammo = 12; handGun.visible = true; handGun.scale.set(1, 1, 1); handGun.material.color.setHex(0x38bdf8); }
     else if (slot === 2) { maxAmmo = 24; ammo = 24; handGun.visible = true; handGun.scale.set(1.25, 1.15, 1.45); handGun.material.color.setHex(0xff2a4b); }
     else { maxAmmo = 0; ammo = 0; handGun.visible = false; }
-    reloadTimer = 0;
-    syncHUD();
+    reloadTimer = 0; syncHUD();
   }
 
   function startReload() {
     if (equippedSlot === 0 || reloadTimer > 0 || ammo >= maxAmmo) return;
-    reloadTimer = equippedSlot === 1 ? 1.1 : 1.4;
-    syncHUD();
+    reloadTimer = equippedSlot === 1 ? 1.1 : 1.4; syncHUD();
   }
 
   function fireWeapon() {
     if (activeCar || dialogueOpen || shopOpen || equippedSlot === 0 || reloadTimer > 0 || fireCooldown > 0) return;
     if (ammo <= 0) { startReload(); return; }
-    ammo -= 1;
-    fireCooldown = equippedSlot === 1 ? 0.28 : 0.12;
-
+    ammo -= 1; fireCooldown = equippedSlot === 1 ? 0.28 : 0.12;
     const aimDir = new THREE.Vector3(-Math.sin(camYaw), -Math.sin(camPitch) * 0.35, -Math.cos(camYaw)).normalize();
     player.rotation.y = Math.atan2(aimDir.x, aimDir.z);
-
     const mesh = new THREE.Mesh(bulletGeo, bulletMat);
     const origin = new THREE.Vector3(player.position.x, player.position.y + 1.35, player.position.z).addScaledVector(aimDir, 0.9);
-    mesh.position.copy(origin);
-    mesh.rotation.y = Math.atan2(aimDir.x, aimDir.z);
+    mesh.position.copy(origin); mesh.rotation.y = Math.atan2(aimDir.x, aimDir.z);
     scene.add(mesh);
-
     bullets.push({ mesh, vel: aimDir.clone().multiplyScalar(82), life: 1.2 });
     if (ammo === 0) startReload();
     syncHUD();
   }
 
-  wepPill.addEventListener('click', (e) => {
-    e.stopPropagation();
-    if (weaponTier === 0) return;
-    const next = (equippedSlot + 1) % (weaponTier + 1);
-    equipWeapon(next);
-  });
+  wepPill.addEventListener('click', (e) => { e.stopPropagation(); if (weaponTier > 0) equipWeapon((equippedSlot + 1) % (weaponTier + 1)); });
 
   function getActiveMission() { return STORY_MISSIONS[missionIndex] || null; }
   function getCurrentTarget() { const m = getActiveMission(); return (!m || !missionActive || storyComplete) ? null : (m.points[pointIndex] || null); }
@@ -245,7 +238,6 @@
       else if (reloadTimer > 0) wepPill.textContent = `${equippedSlot === 1 ? 'PISTOL' : 'SMG'} RELOADING...`;
       else wepPill.textContent = `${equippedSlot === 1 ? 'PISTOL' : 'SMG'} ${ammo}/${maxAmmo}`;
     } else wepPill.classList.remove('visible');
-
     if (storyComplete) { hudMissionEl.textContent = 'Story Complete'; hudTimerEl.textContent = 'DONE'; replayInlineBtn.classList.add('visible'); }
     else if (!missionActive) { hudMissionEl.textContent = `Rico: ${getActiveMission().title}`; hudTimerEl.textContent = 'IDLE'; replayInlineBtn.classList.remove('visible'); }
     else { const m = getActiveMission(), step = m.points.length > 1 ? ` (${pointIndex + 1}/${m.points.length})` : ''; hudMissionEl.textContent = `${m.title}${step}`; hudTimerEl.textContent = `${Math.max(0, Math.ceil(missionTimer))}s`; replayInlineBtn.classList.remove('visible'); }
@@ -417,28 +409,20 @@
 
   function updateBullets(dt) {
     for (let i = bullets.length - 1; i >= 0; i--) {
-      const b = bullets[i];
-      b.life -= dt;
-      b.mesh.position.addScaledVector(b.vel, dt);
-
+      const b = bullets[i]; b.life -= dt; b.mesh.position.addScaledVector(b.vel, dt);
       let remove = b.life <= 0;
       if (!remove && resolveCircleCollisions({ x: b.mesh.position.x, z: b.mesh.position.z }, 0.25)) remove = true;
-
       if (!remove && trafficReady) {
         for (const ai of window.NeonViceTraffic.list) {
           if (Math.hypot(b.mesh.position.x - ai.mesh.position.x, b.mesh.position.z - ai.mesh.position.z) < 2.2) {
-            ai.speed = Math.max(2, ai.speed * 0.5);
-            heat = Math.min(3, heat + 1); heatDecayTimer = 0; syncHUD();
-            remove = true; break;
+            ai.speed = Math.max(2, ai.speed * 0.5); heat = Math.min(3, heat + 1); heatDecayTimer = 0; syncHUD(); remove = true; break;
           }
         }
       }
       if (!remove && trafficReady) {
         for (const ped of window.NeonViceTraffic.peds) {
           if (Math.hypot(b.mesh.position.x - ped.mesh.position.x, b.mesh.position.z - ped.mesh.position.z) < 0.9) {
-            ped.mesh.position.x += b.vel.x * 0.04; ped.mesh.position.z += b.vel.z * 0.04;
-            heat = Math.min(3, heat + 1); heatDecayTimer = 0; syncHUD();
-            remove = true; break;
+            ped.mesh.position.x += b.vel.x * 0.04; ped.mesh.position.z += b.vel.z * 0.04; heat = Math.min(3, heat + 1); heatDecayTimer = 0; syncHUD(); remove = true; break;
           }
         }
       }
@@ -496,7 +480,7 @@
     const [pdx, pdz] = toMap(policeStation.x, policeStation.z); ctx.fillStyle = '#38bdf8'; ctx.fillRect(pdx - 4, pdz - 4, 8, 8);
     if (trafficReady) { ctx.fillStyle = '#fb8500'; for (const ai of window.NeonViceTraffic.list) { const [ax, az] = toMap(ai.mesh.position.x, ai.mesh.position.z); ctx.fillRect(ax - 1.6, az - 1.6, 3.2, 3.2); } }
     if (!storyComplete) { const [nx, nz] = toMap(npcPos.x, npcPos.z); ctx.fillStyle = '#ffe680'; ctx.beginPath(); ctx.arc(nx, nz, circular ? 3.8 : 6.5, 0, Math.PI * 2); ctx.fill(); }
-    if (carsReady && window.NeonViceCars.list) for (const car of window.NeonViceCars.list) { const [mx, mz] = toMap(car.mesh.position.x, car.mesh.position.z); ctx.fillStyle = car.isPolice ? '#3b82f6' : (car.id === 'vice_coupe' ? '#ff2a85' : '#ffbe0b'); ctx.beginPath(); ctx.arc(mx, mz, circular ? 3.4 : 5.5, 0, Math.PI * 2); ctx.fill(); }
+    if (carsReady && window.NeonViceCars.list) for (const car of window.NeonViceCars.list) { const [mx, mz] = toMap(car.mesh.position.x, car.mesh.position.z); ctx.fillStyle = car.isPolice ? '#3b82f6' : (car.type === 'boat' ? '#0ea5e9' : (car.type === 'heli' || car.type === 'plane' ? '#a855f7' : (car.id === 'vice_coupe' ? '#ff2a85' : '#ffbe0b'))); ctx.beginPath(); ctx.arc(mx, mz, circular ? 3.4 : 5.5, 0, Math.PI * 2); ctx.fill(); }
     const target = getCurrentTarget(), px = activeCar ? activeCar.mesh.position.x : player.position.x, pz = activeCar ? activeCar.mesh.position.z : player.position.z;
     if (target) {
       const [tx, tz] = toMap(target.x, target.z); ctx.strokeStyle = '#ffbe0b'; ctx.lineWidth = circular ? 2 : 3; ctx.beginPath(); ctx.arc(tx, tz, circular ? 6 : 11, 0, Math.PI * 2); ctx.stroke();
@@ -538,11 +522,11 @@
       carBtn.textContent = 'EXIT'; carBtn.classList.add('visible'); brakeBtn.classList.add('visible'); speedoEl.classList.add('visible');
 
       const absSpeed = Math.abs(activeCar.speed);
-      speedoEl.textContent = `${Math.round(absSpeed * 3.6)} KM/H`;
+      const isAir = activeCar.type === 'heli' || activeCar.type === 'plane';
+      speedoEl.textContent = isAir ? `${Math.round(absSpeed * 3.6)} KT · ${Math.round(activeCar.mesh.position.y)}M` : `${Math.round(absSpeed * 3.6)} KM/H`;
 
-      // Speed FOV punch & collision shake
       const speedRatio = Math.min(1, absSpeed / Math.max(1, activeCar.maxSpeed || 35));
-      const targetFov = baseFov + speedRatio * 10.5;
+      const targetFov = baseFov + speedRatio * (isAir ? 13 : 10.5);
       if (Math.abs(camera.fov - targetFov) > 0.05) {
         camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 6);
         camera.updateProjectionMatrix();
@@ -552,17 +536,16 @@
       camShake = Math.max(camShake, impact * 0.42);
       camShake = Math.max(0, camShake - dt * 1.9);
 
-      // Smooth chase-camera lag behind car yaw
       const targetYaw = activeCar.velYaw !== undefined ? activeCar.velYaw : activeCar.mesh.rotation.y;
       let yawDiff = (targetYaw - chaseCamYaw) % (Math.PI * 2);
       if (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
       if (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
       chaseCamYaw += yawDiff * Math.min(1, dt * 5.2);
 
-      const distBack = 9.6 + speedRatio * 1.8;
+      const distBack = (isAir ? 14.5 : 9.6) + speedRatio * 2.4;
       const desiredCam = new THREE.Vector3(
         activeCar.mesh.position.x - Math.sin(chaseCamYaw) * distBack,
-        activeCar.mesh.position.y + 4.3 + speedRatio * 0.45,
+        activeCar.mesh.position.y + (isAir ? 5.6 : 4.3) + speedRatio * 0.5,
         activeCar.mesh.position.z - Math.cos(chaseCamYaw) * distBack
       );
       camera.position.lerp(desiredCam, Math.min(1, dt * 8.5));
@@ -571,7 +554,7 @@
         camera.position.x += (Math.random() - 0.5) * camShake;
         camera.position.y += (Math.random() - 0.5) * camShake * 0.7;
       }
-      camera.lookAt(activeCar.mesh.position.x, activeCar.mesh.position.y + 1.25, activeCar.mesh.position.z);
+      camera.lookAt(activeCar.mesh.position.x, activeCar.mesh.position.y + (isAir ? 1.8 : 1.25), activeCar.mesh.position.z);
     } else {
       if (carsReady) window.NeonViceCars.update(dt, { moveX: 0, moveY: 0, brake: false }, null, resolveCircleCollisions);
       if (trafficReady) window.NeonViceTraffic.update(dt, null, resolveCircleCollisions, null);
@@ -615,18 +598,9 @@
       if (car && dist <= enterRadius) { carBtn.textContent = `ENTER ${car.name.toUpperCase()}`; carBtn.classList.add('visible'); }
       else carBtn.classList.remove('visible');
 
-      jumpBtn.classList.add('visible');
-      sprintBtn.classList.add('visible');
-
-      if (equippedSlot > 0) {
-        fireBtn.classList.add('visible');
-        reloadBtn.classList.add('visible');
-        crosshair.classList.add('visible');
-      } else {
-        fireBtn.classList.remove('visible');
-        reloadBtn.classList.remove('visible');
-        crosshair.classList.remove('visible');
-      }
+      jumpBtn.classList.add('visible'); sprintBtn.classList.add('visible');
+      if (equippedSlot > 0) { fireBtn.classList.add('visible'); reloadBtn.classList.add('visible'); crosshair.classList.add('visible'); }
+      else { fireBtn.classList.remove('visible'); reloadBtn.classList.remove('visible'); crosshair.classList.remove('visible'); }
 
       const insideGunShop = Math.abs(player.position.x - gunShop.x) < 10.5 && Math.abs(player.position.z - gunShop.z) < 8.5;
       const activeCamDist = insideGunShop ? 4.4 : camDist;
